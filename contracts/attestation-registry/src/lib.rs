@@ -14,9 +14,10 @@ pub mod types;
 mod test;
 
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
+use vikaproof_shared::interfaces::{AttestationTargetClient, ProjectIndexClient};
 use vikaproof_shared::ttl::bump_instance;
 
-use events::{Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
+use events::{Assigned, Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
 use storage::DataKey;
 
 pub use errors::Error;
@@ -123,6 +124,12 @@ impl AttestationRegistry {
     }
 
     /// Assigns an inspector to a target's milestone (or site index). Operator auth.
+    ///
+    /// The target must be the Site Registry or a project the Factory recognises. The
+    /// inspector must be active, must not be one of the target's parties, and for a
+    /// re-check must not have attested on this milestone already. An existing assignment
+    /// blocks a new one unless it is unused and expired
+    /// (`now > assigned_at + assignment_ttl`), in which case it is overwritten.
     /// See spec "Attestation Registry > Functions".
     pub fn assign(
         env: Env,
@@ -131,7 +138,67 @@ impl AttestationRegistry {
         inspector: Address,
         is_recheck: bool,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::operator(&env)?.require_auth();
+
+        let site_registry = storage::instance_address(&env, &DataKey::SiteRegistry)?;
+        if target != site_registry {
+            let factory = storage::instance_address(&env, &DataKey::Factory)?;
+            if !ProjectIndexClient::new(&env, &factory).is_project(&target) {
+                return Err(Error::UnknownProject);
+            }
+        }
+
+        if !storage::inspector(&env, &inspector)?.active {
+            return Err(Error::InspectorInactive);
+        }
+
+        // A failing get_parties aborts the call; only recognised targets reach it.
+        let parties = AttestationTargetClient::new(&env, &target).get_parties(&milestone_id);
+        if parties.contains(&inspector) {
+            return Err(Error::ConflictOfInterest);
+        }
+        if is_recheck && storage::has_attested(&env, &target, milestone_id, &inspector) {
+            return Err(Error::ConflictOfInterest);
+        }
+
+        let now = env.ledger().timestamp();
+        if let Some(existing) = storage::assignment(&env, &target, milestone_id, &inspector) {
+            let expires_at = existing
+                .assigned_at
+                .saturating_add(storage::assignment_ttl(&env)?);
+            if existing.used || now <= expires_at {
+                return Err(Error::AlreadyAssigned);
+            }
+        }
+
+        let assignment = Assignment {
+            assigned_at: now,
+            is_recheck,
+            used: false,
+        };
+        storage::set_assignment(&env, &target, milestone_id, &inspector, &assignment);
+
+        Assigned {
+            target,
+            milestone_id,
+            inspector,
+            is_recheck,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Extends the assignment entry's TTL if present.
+    /// See spec "Attestation Registry > Functions".
+    pub fn get_assignment(
+        env: Env,
+        target: Address,
+        milestone_id: u32,
+        inspector: Address,
+    ) -> Option<Assignment> {
+        bump_instance(&env);
+        storage::assignment(&env, &target, milestone_id, &inspector)
     }
 
     /// Records an attestation, marks the assignment used and calls the target's

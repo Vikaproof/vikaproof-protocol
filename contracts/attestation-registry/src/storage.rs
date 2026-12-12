@@ -1,11 +1,11 @@
 //! Storage keys and typed accessors. See spec "Attestation Registry > Storage".
 
-use soroban_sdk::{contracttype, Address, Env};
+use soroban_sdk::{contracttype, Address, Env, Vec};
 
 use vikaproof_shared::ttl::bump_persistent;
 
 use crate::errors::Error;
-use crate::types::Inspector;
+use crate::types::{Assignment, Attestation, Inspector};
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -71,4 +71,67 @@ pub(crate) fn set_inspector(env: &Env, addr: &Address, inspector: &Inspector) {
     let key = DataKey::Inspector(addr.clone());
     env.storage().persistent().set(&key, inspector);
     bump_persistent(env, &key);
+}
+
+pub(crate) fn assignment_ttl(env: &Env) -> Result<u64, Error> {
+    env.storage()
+        .instance()
+        .get(&DataKey::AssignmentTtl)
+        .ok_or(Error::NotInitialized)
+}
+
+/// Reads an assignment and extends its TTL if present.
+pub(crate) fn assignment(
+    env: &Env,
+    target: &Address,
+    milestone_id: u32,
+    inspector: &Address,
+) -> Option<Assignment> {
+    let key = DataKey::Assignment(target.clone(), milestone_id, inspector.clone());
+    let assignment = env.storage().persistent().get(&key);
+    if assignment.is_some() {
+        bump_persistent(env, &key);
+    }
+    assignment
+}
+
+/// Writes an assignment and extends its TTL.
+pub(crate) fn set_assignment(
+    env: &Env,
+    target: &Address,
+    milestone_id: u32,
+    inspector: &Address,
+    assignment: &Assignment,
+) {
+    let key = DataKey::Assignment(target.clone(), milestone_id, inspector.clone());
+    env.storage().persistent().set(&key, assignment);
+    bump_persistent(env, &key);
+}
+
+/// True if `inspector` already has an attestation on `(target, milestone_id)`. Extends the
+/// TTL of every entry it reads.
+pub(crate) fn has_attested(
+    env: &Env,
+    target: &Address,
+    milestone_id: u32,
+    inspector: &Address,
+) -> bool {
+    let list_key = DataKey::MilestoneAttestations(target.clone(), milestone_id);
+    let ids: Vec<u64> = match env.storage().persistent().get(&list_key) {
+        Some(ids) => ids,
+        None => return false,
+    };
+    bump_persistent(env, &list_key);
+
+    for id in ids.iter() {
+        let key = DataKey::Attestation(id);
+        let attestation: Option<Attestation> = env.storage().persistent().get(&key);
+        if let Some(attestation) = attestation {
+            bump_persistent(env, &key);
+            if attestation.inspector == *inspector {
+                return true;
+            }
+        }
+    }
+    false
 }

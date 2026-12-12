@@ -11,7 +11,6 @@ pub const INITIALIZED: &str = "initialized";
 pub const OPERATOR_SET: &str = "operator_set";
 pub const INSPECTOR_REGISTERED: &str = "inspector_registered";
 pub const INSPECTOR_STATUS: &str = "inspector_status";
-/// Data: target, milestone_id, inspector, is_recheck
 pub const ASSIGNED: &str = "assigned";
 /// Data: attestation_id, target, milestone_id, inspector, verdict, evidence_hash
 pub const ATTESTED: &str = "attested";
@@ -45,4 +44,13 @@ pub struct InspectorRegistered {
 pub struct InspectorStatus {
     pub inspector: Address,
     pub active: bool,
+}
+
+#[contractevent(topics = ["registry", "assigned"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Assigned {
+    pub target: Address,
+    pub milestone_id: u32,
+    pub inspector: Address,
+    pub is_recheck: bool,
 }
