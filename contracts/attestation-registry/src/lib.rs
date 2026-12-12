@@ -14,16 +14,21 @@ pub mod types;
 mod test;
 
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
+use vikaproof_shared::ttl::bump_instance;
+
+use events::{Initialized, OperatorSet};
+use storage::DataKey;
 
 pub use errors::Error;
-pub use types::{Assignment, Attestation, Inspector, Tier, Verdict};
+pub use types::{Assignment, Attestation, Inspector, RegistryConfig, Tier, Verdict};
 
 #[contract]
 pub struct AttestationRegistry;
 
 #[contractimpl]
 impl AttestationRegistry {
-    /// Stores config. Governance auth, once. A target is accepted if
+    /// Stores config. Governance auth, once. `assignment_ttl` must be positive.
+    /// `NextAttestationId` starts at 1. A target is later accepted if
     /// `factory.is_project(target)` or `target == site_registry`.
     /// See spec "Attestation Registry > Functions".
     pub fn init(
@@ -34,7 +39,32 @@ impl AttestationRegistry {
         site_registry: Address,
         assignment_ttl: u64,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        if storage::is_initialized(&env) {
+            return Err(Error::AlreadyInitialized);
+        }
+        governance.require_auth();
+        if assignment_ttl == 0 {
+            return Err(Error::InvalidConfig);
+        }
+
+        let store = env.storage().instance();
+        store.set(&DataKey::Governance, &governance);
+        store.set(&DataKey::Operator, &operator);
+        store.set(&DataKey::Factory, &factory);
+        store.set(&DataKey::SiteRegistry, &site_registry);
+        store.set(&DataKey::AssignmentTtl, &assignment_ttl);
+        store.set(&DataKey::NextAttestationId, &storage::FIRST_ATTESTATION_ID);
+
+        Initialized {
+            governance,
+            operator,
+            factory,
+            site_registry,
+            assignment_ttl,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Adds an active inspector. Operator auth.
@@ -83,10 +113,30 @@ impl AttestationRegistry {
         todo!()
     }
 
-    /// Rotates the operator key. Governance auth.
-    /// See spec "Attestation Registry > Functions".
+    /// Rotates the operator key. Governance auth. Setting the current operator again is
+    /// allowed and still emits `operator_set`. See spec "Attestation Registry > Functions".
     pub fn set_operator(env: Env, new: Address) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::governance(&env)?.require_auth();
+        let old = storage::operator(&env)?;
+        env.storage().instance().set(&DataKey::Operator, &new);
+        OperatorSet { old, new }.publish(&env);
+        Ok(())
+    }
+
+    /// See spec "Attestation Registry > Functions".
+    pub fn get_config(env: Env) -> Result<RegistryConfig, Error> {
+        bump_instance(&env);
+        let store = env.storage().instance();
+        Ok(RegistryConfig {
+            governance: storage::governance(&env)?,
+            operator: storage::operator(&env)?,
+            factory: storage::instance_address(&env, &DataKey::Factory)?,
+            site_registry: storage::instance_address(&env, &DataKey::SiteRegistry)?,
+            assignment_ttl: store
+                .get(&DataKey::AssignmentTtl)
+                .ok_or(Error::NotInitialized)?,
+        })
     }
 
     /// See spec "Attestation Registry > Functions".
