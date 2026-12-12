@@ -126,7 +126,7 @@ impl AttestationRegistry {
     /// See spec "Attestation Registry > Functions".
     pub fn assign(
         env: Env,
-        escrow: Address,
+        target: Address,
         milestone_id: u32,
         inspector: Address,
         is_recheck: bool,
@@ -141,7 +141,7 @@ impl AttestationRegistry {
     pub fn submit_attestation(
         env: Env,
         inspector: Address,
-        escrow: Address,
+        target: Address,
         milestone_id: u32,
         verdict: Verdict,
         evidence_hash: BytesN<32>,
@@ -189,7 +189,7 @@ impl AttestationRegistry {
     }
 
     /// See spec "Attestation Registry > Functions".
-    pub fn get_milestone_attestations(env: Env, escrow: Address, milestone_id: u32) -> Vec<u64> {
+    pub fn get_milestone_attestations(env: Env, target: Address, milestone_id: u32) -> Vec<u64> {
         todo!()
     }
 

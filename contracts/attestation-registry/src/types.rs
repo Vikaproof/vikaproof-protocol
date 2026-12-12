@@ -39,7 +39,8 @@ pub struct Assignment {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Attestation {
-    pub escrow: Address,
+    /// The Project Escrow or the Site Registry the attestation is for.
+    pub target: Address,
     pub milestone_id: u32,
     pub inspector: Address,
     pub verdict: Verdict,
