@@ -182,6 +182,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
+name = "attestation-registry"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "vikaproof-shared",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1350,6 +1358,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "project-escrow"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "vikaproof-shared",
+]
+
+[[package]]
+name = "project-factory"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "vikaproof-shared",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1626,6 +1650,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "site-registry"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "vikaproof-shared",
 ]
 
 [[package]]

@@ -1,0 +1,111 @@
+//! Attestation Registry: decides who may inspect, records what they found, and tells the
+//! target (a Project Escrow or the Site Registry). One instance serves every project.
+//! See spec "Attestation Registry".
+#![no_std]
+// Function bodies are stubs until each feature lands; remove once all are implemented.
+#![allow(unused_variables)]
+
+pub mod errors;
+pub mod events;
+pub mod storage;
+pub mod types;
+
+#[cfg(test)]
+mod test;
+
+use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
+
+pub use errors::Error;
+pub use types::{Assignment, Attestation, Inspector, Tier, Verdict};
+
+#[contract]
+pub struct AttestationRegistry;
+
+#[contractimpl]
+impl AttestationRegistry {
+    /// Stores config. Governance auth, once. A target is accepted if
+    /// `factory.is_project(target)` or `target == site_registry`.
+    /// See spec "Attestation Registry > Functions".
+    pub fn init(
+        env: Env,
+        governance: Address,
+        operator: Address,
+        factory: Address,
+        site_registry: Address,
+        assignment_ttl: u64,
+    ) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Adds an active inspector. Operator auth.
+    /// See spec "Attestation Registry > Functions".
+    pub fn register_inspector(
+        env: Env,
+        addr: Address,
+        tier: Tier,
+        license_hash: BytesN<32>,
+    ) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Suspends or reinstates an inspector. Operator auth.
+    /// See spec "Attestation Registry > Functions".
+    pub fn set_inspector_active(env: Env, addr: Address, active: bool) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Assigns an inspector to a target's milestone (or site index). Operator auth.
+    /// See spec "Attestation Registry > Functions".
+    pub fn assign(
+        env: Env,
+        escrow: Address,
+        milestone_id: u32,
+        inspector: Address,
+        is_recheck: bool,
+    ) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Records an attestation, marks the assignment used and calls the target's
+    /// `on_attestation`. Inspector auth. Returns the attestation ID.
+    /// See spec "Attestation Registry > Functions".
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_attestation(
+        env: Env,
+        inspector: Address,
+        escrow: Address,
+        milestone_id: u32,
+        verdict: Verdict,
+        evidence_hash: BytesN<32>,
+        geo_proof_hash: BytesN<32>,
+        challenge_hash: BytesN<32>,
+    ) -> Result<u64, Error> {
+        todo!()
+    }
+
+    /// Rotates the operator key. Governance auth.
+    /// See spec "Attestation Registry > Functions".
+    pub fn set_operator(env: Env, new: Address) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// See spec "Attestation Registry > Functions".
+    pub fn get_inspector(env: Env, addr: Address) -> Result<Inspector, Error> {
+        todo!()
+    }
+
+    /// Implements `AttestationReader`. See spec "Attestation Registry > Functions".
+    pub fn get_attestation(env: Env, id: u64) -> Option<Attestation> {
+        todo!()
+    }
+
+    /// See spec "Attestation Registry > Functions".
+    pub fn get_milestone_attestations(env: Env, escrow: Address, milestone_id: u32) -> Vec<u64> {
+        todo!()
+    }
+
+    /// See spec "Shared conventions".
+    pub fn version(_env: Env) -> u32 {
+        1
+    }
+}
