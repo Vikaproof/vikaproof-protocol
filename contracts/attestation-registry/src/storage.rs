@@ -2,7 +2,10 @@
 
 use soroban_sdk::{contracttype, Address, Env};
 
+use vikaproof_shared::ttl::bump_persistent;
+
 use crate::errors::Error;
+use crate::types::Inspector;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -49,4 +52,23 @@ pub(crate) fn governance(env: &Env) -> Result<Address, Error> {
 
 pub(crate) fn operator(env: &Env) -> Result<Address, Error> {
     instance_address(env, &DataKey::Operator)
+}
+
+/// Reads an inspector and extends its TTL.
+pub(crate) fn inspector(env: &Env, addr: &Address) -> Result<Inspector, Error> {
+    let key = DataKey::Inspector(addr.clone());
+    let inspector = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or(Error::InspectorNotFound)?;
+    bump_persistent(env, &key);
+    Ok(inspector)
+}
+
+/// Writes an inspector and extends its TTL.
+pub(crate) fn set_inspector(env: &Env, addr: &Address, inspector: &Inspector) {
+    let key = DataKey::Inspector(addr.clone());
+    env.storage().persistent().set(&key, inspector);
+    bump_persistent(env, &key);
 }

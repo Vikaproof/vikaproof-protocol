@@ -16,7 +16,7 @@ mod test;
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
 use vikaproof_shared::ttl::bump_instance;
 
-use events::{Initialized, OperatorSet};
+use events::{Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
 use storage::DataKey;
 
 pub use errors::Error;
@@ -67,7 +67,7 @@ impl AttestationRegistry {
         Ok(())
     }
 
-    /// Adds an active inspector. Operator auth.
+    /// Adds an active inspector. Operator auth. `license_hash` must be non-zero.
     /// See spec "Attestation Registry > Functions".
     pub fn register_inspector(
         env: Env,
@@ -75,13 +75,51 @@ impl AttestationRegistry {
         tier: Tier,
         license_hash: BytesN<32>,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::operator(&env)?.require_auth();
+        if is_zero(&license_hash) {
+            return Err(Error::InvalidHash);
+        }
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Inspector(addr.clone()))
+        {
+            return Err(Error::InspectorExists);
+        }
+
+        let inspector = Inspector {
+            tier,
+            license_hash,
+            active: true,
+            jobs_done: 0,
+            registered_at: env.ledger().timestamp(),
+        };
+        storage::set_inspector(&env, &addr, &inspector);
+
+        InspectorRegistered {
+            inspector: addr,
+            tier,
+        }
+        .publish(&env);
+        Ok(())
     }
 
-    /// Suspends or reinstates an inspector. Operator auth.
-    /// See spec "Attestation Registry > Functions".
+    /// Suspends or reinstates an inspector. Operator auth. Emits `inspector_status` even if
+    /// the value is unchanged. See spec "Attestation Registry > Functions".
     pub fn set_inspector_active(env: Env, addr: Address, active: bool) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::operator(&env)?.require_auth();
+        let mut inspector = storage::inspector(&env, &addr)?;
+        inspector.active = active;
+        storage::set_inspector(&env, &addr, &inspector);
+
+        InspectorStatus {
+            inspector: addr,
+            active,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Assigns an inspector to a target's milestone (or site index). Operator auth.
@@ -139,9 +177,10 @@ impl AttestationRegistry {
         })
     }
 
-    /// See spec "Attestation Registry > Functions".
+    /// Extends the inspector entry's TTL. See spec "Attestation Registry > Functions".
     pub fn get_inspector(env: Env, addr: Address) -> Result<Inspector, Error> {
-        todo!()
+        bump_instance(&env);
+        storage::inspector(&env, &addr)
     }
 
     /// See spec "Attestation Registry > Functions".
@@ -158,4 +197,9 @@ impl AttestationRegistry {
     pub fn version(_env: Env) -> u32 {
         1
     }
+}
+
+/// True if every byte of `hash` is zero.
+fn is_zero(hash: &BytesN<32>) -> bool {
+    hash.to_array() == [0u8; 32]
 }

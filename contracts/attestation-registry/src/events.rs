@@ -3,6 +3,8 @@
 
 use soroban_sdk::{contractevent, Address};
 
+use crate::types::Tier;
+
 pub use vikaproof_shared::events::TAG_REGISTRY as CONTRACT_TAG;
 
 pub const INITIALIZED: &str = "initialized";
@@ -29,4 +31,18 @@ pub struct Initialized {
 pub struct OperatorSet {
     pub old: Address,
     pub new: Address,
+}
+
+#[contractevent(topics = ["registry", "inspector_registered"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InspectorRegistered {
+    pub inspector: Address,
+    pub tier: Tier,
+}
+
+#[contractevent(topics = ["registry", "inspector_status"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InspectorStatus {
+    pub inspector: Address,
+    pub active: bool,
 }
