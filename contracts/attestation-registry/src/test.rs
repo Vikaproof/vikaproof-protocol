@@ -6,12 +6,13 @@ use soroban_sdk::{
         Address as _, AuthorizedFunction, AuthorizedInvocation, Events as _, Ledger as _, MockAuth,
         MockAuthInvoke,
     },
-    Event as _, IntoVal, Symbol, Val,
+    vec, Event as _, IntoVal, Symbol, Val,
 };
 use vikaproof_shared::ttl::{BUMP_AMOUNT, BUMP_THRESHOLD, DAY_IN_LEDGERS};
 
 use super::*;
-use crate::events::{Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
+use crate::events::{Assigned, Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
+use crate::mocks::{MockFactory, MockFactoryClient, MockTarget, MockTargetClient};
 use crate::storage::DataKey;
 
 const ASSIGNMENT_TTL: u64 = 604_800;
@@ -27,7 +28,8 @@ struct Setup<'a> {
 }
 
 impl Setup<'_> {
-    /// Registered, not initialised, no auths mocked.
+    /// Registered, not initialised, no auths mocked. The Factory is a `MockFactory` and the
+    /// Site Registry a `MockTarget`.
     fn new() -> Self {
         let env = Env::default();
         let id = env.register(AttestationRegistry, ());
@@ -35,8 +37,8 @@ impl Setup<'_> {
         Setup {
             governance: Address::generate(&env),
             operator: Address::generate(&env),
-            factory: Address::generate(&env),
-            site_registry: Address::generate(&env),
+            factory: env.register(MockFactory, ()),
+            site_registry: env.register(MockTarget, ()),
             env,
             id,
             client,
@@ -105,6 +107,77 @@ impl Setup<'_> {
     fn register(&self, inspector: &Address) {
         self.client
             .register_inspector(inspector, &Tier::Professional, &license(&self.env));
+    }
+
+    /// A new active inspector.
+    fn inspector(&self) -> Address {
+        let inspector = Address::generate(&self.env);
+        self.register(&inspector);
+        inspector
+    }
+
+    /// A new `MockTarget` the Factory recognises as a project, with no parties.
+    fn project(&self) -> Address {
+        let target = self.env.register(MockTarget, ());
+        MockFactoryClient::new(&self.env, &self.factory).set_project(&target, &true);
+        target
+    }
+
+    fn set_parties(&self, target: &Address, parties: soroban_sdk::Vec<Address>) {
+        MockTargetClient::new(&self.env, target).set_parties(&parties);
+    }
+
+    fn try_assign(
+        &self,
+        target: &Address,
+        milestone_id: u32,
+        inspector: &Address,
+        is_recheck: bool,
+    ) -> Result<(), Error> {
+        flatten(
+            self.client
+                .try_assign(target, &milestone_id, inspector, &is_recheck),
+        )
+    }
+
+    /// Stores an attestation by `inspector` on `(target, milestone_id)` as
+    /// `submit_attestation` will, so the re-check rule can be tested before it exists.
+    fn seed_attestation(&self, id: u64, target: &Address, milestone_id: u32, inspector: &Address) {
+        let hash = license(&self.env);
+        let attestation = Attestation {
+            target: target.clone(),
+            milestone_id,
+            inspector: inspector.clone(),
+            verdict: Verdict::Pass,
+            evidence_hash: hash.clone(),
+            geo_proof_hash: hash.clone(),
+            challenge_hash: hash,
+            is_recheck: false,
+            timestamp: self.env.ledger().timestamp(),
+        };
+        self.env.as_contract(&self.id, || {
+            let store = self.env.storage().persistent();
+            store.set(&DataKey::Attestation(id), &attestation);
+            let list_key = DataKey::MilestoneAttestations(target.clone(), milestone_id);
+            let mut ids: soroban_sdk::Vec<u64> = store
+                .get(&list_key)
+                .unwrap_or(soroban_sdk::Vec::new(&self.env));
+            ids.push_back(id);
+            store.set(&list_key, &ids);
+        });
+    }
+
+    fn assignment_ttl(&self, target: &Address, milestone_id: u32, inspector: &Address) -> u32 {
+        self.env.as_contract(&self.id, || {
+            self.env
+                .storage()
+                .persistent()
+                .get_ttl(&DataKey::Assignment(
+                    target.clone(),
+                    milestone_id,
+                    inspector.clone(),
+                ))
+        })
     }
 
     fn inspector_ttl(&self, inspector: &Address) -> u32 {
@@ -631,4 +704,340 @@ fn get_inspector_extends_inspector_and_instance_ttl() {
         .env
         .as_contract(&s.id, || s.env.storage().instance().get_ttl());
     assert_eq!(instance_ttl, BUMP_AMOUNT);
+}
+
+// ---------------------------------------------------------------- assign
+
+const MILESTONE: u32 = 0;
+const T0: u64 = 1_700_000_000;
+
+#[test]
+fn assign_to_project_stores_assignment() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let target = s.project();
+    let inspector = s.inspector();
+
+    s.client.assign(&target, &MILESTONE, &inspector, &false);
+
+    assert_eq!(
+        s.client.get_assignment(&target, &MILESTONE, &inspector),
+        Some(Assignment {
+            assigned_at: T0,
+            is_recheck: false,
+            used: false,
+        })
+    );
+}
+
+#[test]
+fn assign_to_site_registry_stores_assignment() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let inspector = s.inspector();
+    let site_index = 5;
+
+    // The Factory doesn't list the Site Registry; it is accepted by address.
+    s.client
+        .assign(&s.site_registry, &site_index, &inspector, &false);
+
+    assert_eq!(
+        s.client
+            .get_assignment(&s.site_registry, &site_index, &inspector),
+        Some(Assignment {
+            assigned_at: T0,
+            is_recheck: false,
+            used: false,
+        })
+    );
+}
+
+#[test]
+fn assign_emits_assigned() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    s.client.assign(&target, &3, &inspector, &true);
+    assert_eq!(
+        s.env.events().all(),
+        [Assigned {
+            target,
+            milestone_id: 3,
+            inspector,
+            is_recheck: true,
+        }
+        .to_xdr(&s.env, &s.id)]
+    );
+}
+
+#[test]
+fn assign_is_authorised_by_operator_only() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    s.client.assign(&target, &MILESTONE, &inspector, &false);
+    s.assert_only_auth(
+        &s.operator,
+        "assign",
+        (target, MILESTONE, inspector, false).into_val(&s.env),
+    );
+}
+
+#[test]
+fn assign_fails_when_wrong_address_signs() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    let args: soroban_sdk::Vec<Val> =
+        (target.clone(), MILESTONE, inspector.clone(), false).into_val(&s.env);
+
+    s.sign_as(&s.governance, "assign", args.clone());
+    assert_auth_failed(s.client.try_assign(&target, &MILESTONE, &inspector, &false));
+
+    s.sign_as(&s.operator, "assign", args);
+    assert_eq!(s.try_assign(&target, MILESTONE, &inspector, false), Ok(()));
+}
+
+#[test]
+fn assign_before_init_fails_with_not_initialized() {
+    let s = Setup::new();
+    s.env.mock_all_auths();
+    let target = Address::generate(&s.env);
+    let inspector = Address::generate(&s.env);
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &inspector, false),
+        Err(Error::NotInitialized)
+    );
+}
+
+#[test]
+fn assign_to_unknown_target_fails_with_unknown_project() {
+    let s = Setup::initialized();
+    let inspector = s.inspector();
+
+    let unregistered = Address::generate(&s.env);
+    assert_eq!(
+        s.try_assign(&unregistered, MILESTONE, &inspector, false),
+        Err(Error::UnknownProject)
+    );
+
+    // A real target contract the Factory doesn't list is rejected too.
+    let unlisted = s.env.register(MockTarget, ());
+    assert_eq!(
+        s.try_assign(&unlisted, MILESTONE, &inspector, false),
+        Err(Error::UnknownProject)
+    );
+}
+
+#[test]
+fn assign_unknown_inspector_fails_with_inspector_not_found() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let unknown = Address::generate(&s.env);
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &unknown, false),
+        Err(Error::InspectorNotFound)
+    );
+}
+
+#[test]
+fn assign_suspended_inspector_fails_with_inspector_inactive() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    s.client.set_inspector_active(&inspector, &false);
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &inspector, false),
+        Err(Error::InspectorInactive)
+    );
+}
+
+#[test]
+fn assign_party_fails_with_conflict_of_interest() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    let other = Address::generate(&s.env);
+    s.set_parties(&target, vec![&s.env, other, inspector.clone()]);
+
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &inspector, false),
+        Err(Error::ConflictOfInterest)
+    );
+    assert_eq!(
+        s.client.get_assignment(&target, &MILESTONE, &inspector),
+        None
+    );
+}
+
+#[test]
+fn assign_site_owner_fails_with_conflict_of_interest() {
+    let s = Setup::initialized();
+    let owner = s.inspector();
+    s.set_parties(&s.site_registry, vec![&s.env, owner.clone()]);
+    assert_eq!(
+        s.try_assign(&s.site_registry, 0, &owner, false),
+        Err(Error::ConflictOfInterest)
+    );
+}
+
+#[test]
+fn recheck_by_inspector_who_attested_fails_with_conflict_of_interest() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let first = s.inspector();
+    let other = s.inspector();
+    s.seed_attestation(1, &target, MILESTONE, &other);
+    s.seed_attestation(2, &target, MILESTONE, &first);
+
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &first, true),
+        Err(Error::ConflictOfInterest)
+    );
+}
+
+#[test]
+fn recheck_by_fresh_inspector_succeeds() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let first = s.inspector();
+    let fresh = s.inspector();
+    s.seed_attestation(1, &target, MILESTONE, &first);
+    // An attestation on another milestone doesn't count.
+    s.seed_attestation(2, &target, MILESTONE + 1, &fresh);
+
+    s.client.assign(&target, &MILESTONE, &fresh, &true);
+    assert!(s
+        .client
+        .get_assignment(&target, &MILESTONE, &fresh)
+        .is_some_and(|a| a.is_recheck));
+}
+
+#[test]
+fn assign_live_assignment_fails_with_already_assigned() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    s.client.assign(&target, &MILESTONE, &inspector, &false);
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &inspector, false),
+        Err(Error::AlreadyAssigned)
+    );
+}
+
+#[test]
+fn assign_used_assignment_fails_with_already_assigned_even_after_expiry() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let target = s.project();
+    let inspector = s.inspector();
+    s.env.as_contract(&s.id, || {
+        s.env.storage().persistent().set(
+            &DataKey::Assignment(target.clone(), MILESTONE, inspector.clone()),
+            &Assignment {
+                assigned_at: T0,
+                is_recheck: false,
+                used: true,
+            },
+        );
+    });
+    s.env.ledger().set_timestamp(T0 + ASSIGNMENT_TTL + 1);
+
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &inspector, false),
+        Err(Error::AlreadyAssigned)
+    );
+}
+
+#[test]
+fn reassign_one_second_before_expiry_fails() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let target = s.project();
+    let inspector = s.inspector();
+    s.client.assign(&target, &MILESTONE, &inspector, &false);
+
+    // Still live at exactly assigned_at + assignment_ttl.
+    s.env.ledger().set_timestamp(T0 + ASSIGNMENT_TTL);
+    assert_eq!(
+        s.try_assign(&target, MILESTONE, &inspector, false),
+        Err(Error::AlreadyAssigned)
+    );
+}
+
+#[test]
+fn reassign_after_expiry_overwrites() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let target = s.project();
+    let inspector = s.inspector();
+    s.client.assign(&target, &MILESTONE, &inspector, &false);
+
+    let later = T0 + ASSIGNMENT_TTL + 1;
+    s.env.ledger().set_timestamp(later);
+    s.client.assign(&target, &MILESTONE, &inspector, &true);
+
+    assert_eq!(
+        s.client.get_assignment(&target, &MILESTONE, &inspector),
+        Some(Assignment {
+            assigned_at: later,
+            is_recheck: true,
+            used: false,
+        })
+    );
+}
+
+#[test]
+fn two_inspectors_can_be_assigned_to_one_milestone() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let first = s.inspector();
+    let second = s.inspector();
+
+    s.client.assign(&target, &MILESTONE, &first, &false);
+    s.client.assign(&target, &MILESTONE, &second, &false);
+
+    assert!(s
+        .client
+        .get_assignment(&target, &MILESTONE, &first)
+        .is_some());
+    assert!(s
+        .client
+        .get_assignment(&target, &MILESTONE, &second)
+        .is_some());
+}
+
+// ---------------------------------------------------------------- get_assignment
+
+#[test]
+fn get_assignment_unknown_returns_none() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    assert_eq!(
+        s.client.get_assignment(&target, &MILESTONE, &inspector),
+        None
+    );
+}
+
+#[test]
+fn assignment_ttl_is_bumped_on_write_and_by_get_assignment() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    s.client.assign(&target, &MILESTONE, &inspector, &false);
+    assert_eq!(
+        s.assignment_ttl(&target, MILESTONE, &inspector),
+        BUMP_AMOUNT
+    );
+
+    let elapsed = 91 * DAY_IN_LEDGERS;
+    s.env.ledger().with_mut(|l| l.sequence_number += elapsed);
+    assert!(s.assignment_ttl(&target, MILESTONE, &inspector) < BUMP_THRESHOLD);
+
+    s.client.get_assignment(&target, &MILESTONE, &inspector);
+    assert_eq!(
+        s.assignment_ttl(&target, MILESTONE, &inspector),
+        BUMP_AMOUNT
+    );
 }
