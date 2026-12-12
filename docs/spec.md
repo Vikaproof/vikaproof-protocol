@@ -90,6 +90,8 @@ Soroban entries expire unless their time-to-live (TTL) is extended. A build can 
 
 Persistent and instance entries are archived, not deleted, when the TTL runs out, and can be restored. Temporary entries are deleted for good. Anyone can extend any entry's TTL, so the platform runs a keeper that extends every active project's entries well before expiry. Check current TTL limits at lab.stellar.org/network-limits rather than hard-coding them.
 
+The contracts expose no `extend_*` functions. The keeper extends TTLs directly by submitting `ExtendFootprintTTL` transactions for each active entry, and so can anyone else, without the contracts' involvement. Contracts also extend entries themselves whenever they are accessed, as described above, so active entries stay live even if the keeper stops.
+
 ## Attestation Registry
 
 The Attestation Registry is the core of the protocol: it decides who may inspect, records what they found, and tells the escrow. One instance serves every project.
@@ -147,7 +149,7 @@ pub struct Assignment {
 
 #[contracttype]
 pub struct Attestation {
-    pub escrow: Address,
+    pub target: Address,             // the Project Escrow or the Site Registry
     pub milestone_id: u32,
     pub inspector: Address,
     pub verdict: Verdict,
@@ -166,11 +168,26 @@ pub struct Attestation {
 | `init(governance, operator, factory, site_registry, assignment_ttl)` | Governance, once | Not already initialised (checked before auth). `assignment_ttl > 0`, else `InvalidConfig` | Stores config. `NextAttestationId` starts at 1. Emits `initialized` |
 | `register_inspector(addr, tier, license_hash)` | Operator | Initialised. `license_hash` non-zero, else `InvalidHash`. Not already registered | Adds an inspector with `active: true`, `jobs_done: 0`, `registered_at` = ledger timestamp. Emits `inspector_registered` |
 | `set_inspector_active(addr, active)` | Operator | Initialised. Inspector exists | Suspends or reinstates. Emits `inspector_status` even if the value is unchanged |
-| `assign(escrow, milestone_id, inspector, is_recheck)` | Operator | Target accepted: `factory.is_project(escrow)` is true, or `escrow == site_registry`. Inspector active. Inspector is not one of the target's parties (`get_parties(milestone_id)`). No live assignment for that inspector on that milestone | Stores the assignment |
-| `submit_attestation(inspector, escrow, milestone_id, verdict, evidence_hash, geo_proof_hash, challenge_hash) -> u64` | Inspector | Assignment exists, unused, not older than `AssignmentTtl`. Hashes non-zero | Stores the attestation, marks the assignment used, calls `escrow.on_attestation(milestone_id, id, inspector, verdict, is_recheck)` with `is_recheck` from the assignment. Returns the attestation ID |
+| `assign(target, milestone_id, inspector, is_recheck)` | Operator | In order (see *Assignment rules* below): initialised; operator auth; target accepted; inspector exists and is active; no conflict of interest; re-check rule; no blocking assignment | Stores `Assignment { assigned_at: now, is_recheck, used: false }`. Emits `assigned` |
+| `submit_attestation(inspector, target, milestone_id, verdict, evidence_hash, geo_proof_hash, challenge_hash) -> u64` | Inspector | Assignment exists, unused, and live (`now <= assigned_at + assignment_ttl`, matching `assign`). Hashes non-zero | Stores the attestation, marks the assignment used, calls `target.on_attestation(milestone_id, id, inspector, verdict, is_recheck)` with `is_recheck` from the assignment. Returns the attestation ID |
 | `set_operator(new)` | Governance | Initialised | Rotates the operator key. Setting the current operator again is allowed. Emits `operator_set` |
-| `get_config() -> RegistryConfig` (fails `NotInitialized`), `get_inspector(addr) -> Inspector` (fails `InspectorNotFound`), `get_attestation(id) -> Option<Attestation>`, `get_milestone_attestations(escrow, milestone_id) -> Vec<u64>` | None |  | Read-only |
+| `get_config() -> RegistryConfig` (fails `NotInitialized`), `get_inspector(addr) -> Inspector` (fails `InspectorNotFound`), `get_attestation(id) -> Option<Attestation>`, `get_milestone_attestations(target, milestone_id) -> Vec<u64>`, `get_assignment(target, milestone_id, inspector) -> Option<Assignment>` | None |  | Read-only. `get_assignment` extends the assignment entry's TTL if present |
 | `version()` | None |  | Returns the version |
+
+**Assignment rules**
+
+`assign` runs its checks in this order and stops at the first failure:
+
+1. Extend the instance TTL. `NotInitialized` if the registry isn't initialised.
+2. Operator auth.
+3. **Target:** accepted if `target == site_registry`, or if `factory.is_project(target)` (through `ProjectIndex`) is true. Otherwise `UnknownProject`.
+4. **Inspector:** `InspectorNotFound` if unknown, `InspectorInactive` if suspended. The inspector entry's TTL is extended.
+5. **Conflict of interest:** if `target.get_parties(milestone_id)` (through `AttestationTarget`) contains the inspector, `ConflictOfInterest`. If the target's `get_parties` fails, the whole `assign` call aborts; only factory-approved projects and the Site Registry reach this call.
+6. **Re-check rule:** if `is_recheck` is true and the inspector already has an attestation on `(target, milestone_id)` (in `MilestoneAttestations`), `ConflictOfInterest`. A re-check must come from a different inspector.
+7. **Existing assignment** for `(target, milestone_id, inspector)`: if it is used, `AlreadyAssigned`. If it is unused and still live (`now <= assigned_at + assignment_ttl`), `AlreadyAssigned`. If it is unused and expired (`now > assigned_at + assignment_ttl`), it is overwritten.
+8. Store the new assignment and extend its TTL, then emit `assigned`.
+
+An assignment is live while `now <= assigned_at + assignment_ttl`; the same rule decides whether `submit_attestation` accepts it. Different inspectors can be assigned to the same milestone at once, which `required_passes = 2` needs.
 
 ### Errors
 
@@ -178,7 +195,7 @@ pub struct Attestation {
 | --- | --- |
 | 1 | AlreadyInitialized |
 | 2 | NotInitialized |
-| 3 | Unauthorized |
+| 3 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
 | 4 | InspectorNotFound |
 | 5 | InspectorInactive |
 | 6 | InspectorExists |
@@ -199,8 +216,8 @@ pub struct Attestation {
 | `operator_set` | old, new |
 | `inspector_registered` | inspector, tier |
 | `inspector_status` | inspector, active |
-| `assigned` | escrow, milestone\_id, inspector, is\_recheck |
-| `attested` | attestation\_id, escrow, milestone\_id, inspector, verdict, evidence\_hash |
+| `assigned` | target, milestone\_id, inspector, is\_recheck |
+| `attested` | attestation\_id, target, milestone\_id, inspector, verdict, evidence\_hash |
 
 ## Project Escrow
 
@@ -309,7 +326,7 @@ While a milestone is still in Draft, with no money in it, the owner can edit its
 | Code | Name |
 | --- | --- |
 | 1 | AlreadyInitialized |
-| 2 | Unauthorized |
+| 2 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
 | 3 | MilestoneNotFound |
 | 4 | WrongState |
 | 5 | InvalidAmount |
@@ -378,7 +395,7 @@ pub enum DataKey {
 | --- | --- |
 | 1 | AlreadyInitialized |
 | 2 | NotInitialized |
-| 3 | Unauthorized |
+| 3 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
 | 4 | SiteNotFound |
 | 5 | SiteRejected |
 | 6 | Paused |
@@ -443,7 +460,7 @@ pub struct SiteAttestation {
 | `get_parties(milestone_id) -> Vec<Address>` | None | The owner of the site at index `milestone_id` (fails `SiteNotFound`) |
 | `get_site(site_id) -> Site` (fails `SiteNotFound`), `get_grade(site_id) -> Option<Grade>`, `version()` | None | Read-only. `get_grade` implements `SiteReader` for the Factory |
 
-Site checks use the same Attestation Registry, with the escrow argument set to the Site Registry's address and the milestone ID set to the site's `index`, so every attestation names exactly one site. The Site Registry implements `on_attestation` and `get_parties` so the Attestation Registry can treat it like an escrow. The registry's `init` therefore also takes the Site Registry address.
+Site checks use the same Attestation Registry, with the `target` argument set to the Site Registry's address and the milestone ID set to the site's `index`, so every attestation names exactly one site. The Site Registry implements `on_attestation` and `get_parties` so the Attestation Registry can treat it like an escrow. The registry's `init` therefore also takes the Site Registry address.
 
 **Errors**
 
@@ -451,7 +468,7 @@ Site checks use the same Attestation Registry, with the escrow argument set to t
 | --- | --- |
 | 1 | AlreadyInitialized |
 | 2 | NotInitialized |
-| 3 | Unauthorized |
+| 3 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
 | 4 | SiteNotFound |
 | 5 | SiteExists |
 | 6 | UnknownAttestation |
@@ -871,39 +888,42 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 8. Stated return types: `submit_attestation -> u64`, `get_inspector -> Inspector`, `get_attestation -> Option<Attestation>`, `get_milestone_attestations -> Vec<u64>`.
 9. Added `get_config() -> RegistryConfig` (`governance`, `operator`, `factory`, `site_registry`, `assignment_ttl`), error 14 `InvalidConfig` (`init` with `assignment_ttl == 0`), and the events `initialized` (governance, operator, factory, site\_registry, assignment\_ttl) and `operator_set` (old, new). `NextAttestationId` starts at 1, so 0 is never a valid attestation ID. `init` checks `AlreadyInitialized` before requiring auth.
 10. `version()` is pure and reads no storage, so it is the one call that doesn't extend the instance TTL.
+11. Error `Unauthorized` is reserved and never returned in every contract (code 3 in the registry, Factory and Site Registry, code 2 in the escrow): a failed `require_auth` aborts the call instead. Documented that the keeper extends TTLs with `ExtendFootprintTTL` transactions, so the contracts need no `extend_*` functions.
+12. **Interface change:** in the Attestation Registry, the parameter and field named `escrow` is renamed `target` wherever it can mean a Project Escrow or the Site Registry: `assign`, `submit_attestation`, `get_milestone_attestations`, `Attestation.target` and the `assigned` and `attested` events.
+13. Specified the assignment rules: the order of checks in `assign`, expiry and overwrite of unused assignments (live while `now <= assigned_at + assignment_ttl`, the same rule `submit_attestation` uses), and the re-check rule (an inspector who already attested on a milestone can't be assigned its re-check). A failing `get_parties` aborts `assign`. Added `get_assignment(target, milestone_id, inspector) -> Option<Assignment>`.
 
 **Project Escrow**
 
-11. `Config` gains `factory: Address`. `init` requires `config.factory.require_auth()`.
-12. `fund` and `release` fail with `Paused` if the escrow's own flag or `factory.is_paused()` is set. Refunds always work.
-13. Added `get_pending_payee(id) -> Option<PendingPayee>`.
-14. `get_parties(milestone_id)` takes the milestone ID, ignores it, and returns the owner, all payees and all ready signers.
-15. Added error 13 `NotInitialized`, returned by every getter (`get_config`, `get_milestone`, `get_pending_payee`, `get_parties`) when config is missing.
+14. `Config` gains `factory: Address`. `init` requires `config.factory.require_auth()`.
+15. `fund` and `release` fail with `Paused` if the escrow's own flag or `factory.is_paused()` is set. Refunds always work.
+16. Added `get_pending_payee(id) -> Option<PendingPayee>`.
+17. `get_parties(milestone_id)` takes the milestone ID, ignores it, and returns the owner, all payees and all ready signers.
+18. Added error 13 `NotInitialized`, returned by every getter (`get_config`, `get_milestone`, `get_pending_payee`, `get_parties`) when config is missing.
 
 **Project Factory**
 
-16. `init` requires governance auth.
-17. Added the global pause: `DataKey::Paused`, `pause()`, `unpause()` (governance) and `is_paused() -> bool`. `create_project` fails with `Paused` while paused.
-18. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
-19. Added errors (codes 1–7) and events with data (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
-20. `payee_delay` is not set per project. The Factory stores `DataKey::PayeeDelay`, set by a new `init` parameter and changed by governance with `set_payee_delay(seconds)` (event `payee_delay_set`). New projects copy it into their `Config`; existing projects keep theirs. Testnet can use short values; mainnet uses 172\_800.
-21. Added a token allowlist: `DataKey::AllowedToken(Address)`, managed by governance with `set_token_allowed(token, allowed)` (event `token_allowed`). `create_project` fails with new error 8 `TokenNotAllowed` for any other token. v0 allows only the USDC Stellar Asset Contract. This blocks malicious tokens such as re-entrancy or fee-on-transfer tokens.
-22. Added `version()` to the function table.
+19. `init` requires governance auth.
+20. Added the global pause: `DataKey::Paused`, `pause()`, `unpause()` (governance) and `is_paused() -> bool`. `create_project` fails with `Paused` while paused.
+21. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
+22. Added errors (codes 1–7) and events with data (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
+23. `payee_delay` is not set per project. The Factory stores `DataKey::PayeeDelay`, set by a new `init` parameter and changed by governance with `set_payee_delay(seconds)` (event `payee_delay_set`). New projects copy it into their `Config`; existing projects keep theirs. Testnet can use short values; mainnet uses 172\_800.
+24. Added a token allowlist: `DataKey::AllowedToken(Address)`, managed by governance with `set_token_allowed(token, allowed)` (event `token_allowed`). `create_project` fails with new error 8 `TokenNotAllowed` for any other token. v0 allows only the USDC Stellar Asset Contract. This blocks malicious tokens such as re-entrancy or fee-on-transfer tokens.
+25. Added `version()` to the function table.
 
 **Site Registry**
 
-23. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and events with data.
-24. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
-25. Specified `on_attestation`: registry auth only. It records the attestation ID and verdict while the site is Pending, and emits `site_attested` either way, with `recorded` saying whether it was stored.
-26. `Site.attestation_ids: Vec<u64>` is replaced by `attestations: Vec<SiteAttestation>` (`id`, `verdict`), filled by `on_attestation`. `record_grade` requires every ID passed to already be recorded on the site (v0.1 checked that it existed in the Attestation Registry). Grading `Approved` or `ApprovedWithRisk` needs at least one passed ID with verdict `Pass` (new error 8 `NoPassingAttestation`). The Site Registry no longer reads the Attestation Registry, so there is no `AttestationReader` interface and `Attestation` is local to the registry.
-27. Added `set_operator(new)` (governance), `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
+26. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and events with data.
+27. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
+28. Specified `on_attestation`: registry auth only. It records the attestation ID and verdict while the site is Pending, and emits `site_attested` either way, with `recorded` saying whether it was stored.
+29. `Site.attestation_ids: Vec<u64>` is replaced by `attestations: Vec<SiteAttestation>` (`id`, `verdict`), filled by `on_attestation`. `record_grade` requires every ID passed to already be recorded on the site (v0.1 checked that it existed in the Attestation Registry). Grading `Approved` or `ApprovedWithRisk` needs at least one passed ID with verdict `Pass` (new error 8 `NoPassingAttestation`). The Site Registry no longer reads the Attestation Registry, so there is no `AttestationReader` interface and `Attestation` is local to the registry.
+30. Added `set_operator(new)` (governance), `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
 
 **Governance, build and repository**
 
-28. The timelock is marked *planned, not yet specified in detail*. `set_escrow_wasm` is governance-only until the timelock is specified.
-29. The toolchain requires `wasm32v1-none` and Stellar CLI v30 or later. The deploy script uses concrete Wasm paths, signs `init` calls as governance, passes a short testnet `payee_delay`, and allowlists the USDC Stellar Asset Contract.
-30. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
-31. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
+31. The timelock is marked *planned, not yet specified in detail*. `set_escrow_wasm` is governance-only until the timelock is specified.
+32. The toolchain requires `wasm32v1-none` and Stellar CLI v30 or later. The deploy script uses concrete Wasm paths, signs `init` calls as governance, passes a short testnet `payee_delay`, and allowlists the USDC Stellar Asset Contract.
+33. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
+34. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
 
 ## Sources
 
