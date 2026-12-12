@@ -1,10 +1,10 @@
-# Vikaproof Protocol: On-chain Specification v0.1
+# Vikaproof Protocol: On-chain Specification v0.2
 
 Dec 12, 2026 · @McDavid Ojukwu
 
 ## Overview
 
-The Vikaproof Protocol is a set of Soroban contracts that releases money for a physical project only after independent inspectors attest that each stage is done. **Status: specification only.** No contract code exists yet, nothing is deployed, and nothing is audited. This document is what you build, test and audit against. Vikaproof is the product, and the Vikaproof Protocol is its open-source on-chain layer.
+The Vikaproof Protocol is a set of Soroban contracts that releases money for a physical project only after independent inspectors attest that each stage is done. **Status: specification and scaffold.** Contract interfaces exist but are not implemented, nothing is deployed, and nothing is audited. This document is what you build, test and audit against. Vikaproof is the product, and the Vikaproof Protocol is its open-source on-chain layer.
 
 **What the protocol guarantees**
 
@@ -63,8 +63,21 @@ All contracts follow the same rules for tokens, time, IDs, hashes, authorization
 | Hashes | `BytesN<32>`, SHA-256 of a canonical manifest (sorted-key JSON). Files stay off-chain; the hash proves they were not changed |
 | Authorization | Every state-changing call starts with `require_auth()` on the acting address. Contract-to-contract trust is checked by calling `require_auth()` on the stored address of the expected caller contract |
 | Errors | One `#[contracterror]` enum per contract, `u32` codes, never reused |
-| Events | Topics `(contract_tag, event_name)`, data is a typed struct. Every state change emits one event |
+| Events | Topics `(contract_tag, event_name)`, data is a typed struct, defined with `#[contractevent(topics = ["<tag>", "<name>"])]`. Tags: `"registry"`, `"escrow"`, `"factory"`, `"sites"`. Every state change emits one event |
 | Version | Every contract exposes `version() -> u32` |
+| Shared crate | Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Attestation`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types` and are re-exported by each contract. Contract-only types stay in their contract |
+
+**Cross-contract interfaces**
+
+Contracts never depend on each other's crates. They call each other through client traits in `vikaproof-shared::interfaces`. A contract that implements an interface exposes functions with the same names and argument types; it may return `Result<T, Error>` where the trait returns `T`.
+
+| Trait | Functions | Implemented by | Called by |
+| --- | --- | --- | --- |
+| `AttestationTarget` | `on_attestation(milestone_id: u32, attestation_id: u64, inspector: Address, verdict: Verdict, is_recheck: bool)`, `get_parties(milestone_id: u32) -> Vec<Address>` | Project Escrow, Site Registry | Attestation Registry |
+| `ProjectIndex` | `is_project(escrow: Address) -> bool`, `is_paused() -> bool` | Project Factory | Attestation Registry, Project Escrow |
+| `AttestationReader` | `get_attestation(id: u64) -> Option<Attestation>` | Attestation Registry | Site Registry |
+| `SiteReader` | `get_grade(site_id: BytesN<32>) -> Option<Grade>` | Site Registry | Project Factory |
+| `EscrowInit` | `init(config: Config, milestones: Vec<MilestoneInput>)` | Project Escrow | Project Factory |
 
 **Storage and TTL**
 
@@ -90,16 +103,19 @@ pub enum DataKey {
     Governance,                          // instance: Address
     Operator,                            // instance: Address
     Factory,                             // instance: Address, to recognise real projects
+    SiteRegistry,                        // instance: Address, accepted as an attestation target
     AssignmentTtl,                       // instance: u64 seconds an assignment stays valid
     NextAttestationId,                   // instance: u64
     Inspector(Address),                  // persistent: Inspector
-    Assignment(Address, u32, Address),   // persistent: (escrow, milestone, inspector) -> Assignment
+    Assignment(Address, u32, Address),   // persistent: (target, milestone or site index, inspector) -> Assignment
     Attestation(u64),                    // persistent: Attestation
     MilestoneAttestations(Address, u32), // persistent: Vec<u64>
 }
 ```
 
 ### Types
+
+`Tier`, `Verdict` and `Attestation` are defined in `vikaproof-shared::types` (the Site Registry reads attestations). `Inspector` and `Assignment` are local.
 
 ```rust
 #[contracttype] pub enum Tier { FieldAgent, Professional }
@@ -139,13 +155,13 @@ pub struct Attestation {
 
 | Function | Auth | Checks | Effect |
 | --- | --- | --- | --- |
-| `init(governance, operator, factory, assignment_ttl)` | Deployer, once | Not already initialised | Stores config |
+| `init(governance, operator, factory, site_registry, assignment_ttl)` | Governance, once | Not already initialised | Stores config |
 | `register_inspector(addr, tier, license_hash)` | Operator | Not already registered | Adds an active inspector |
 | `set_inspector_active(addr, active)` | Operator | Inspector exists | Suspends or reinstates |
-| `assign(escrow, milestone_id, inspector, is_recheck)` | Operator | Target was made by the Factory, or is the Site Registry. Inspector active. Inspector is not one of the escrow's parties (`get_parties()`). No live assignment for that inspector on that milestone | Stores the assignment |
-| `submit_attestation(inspector, escrow, milestone_id, verdict, evidence_hash, geo_proof_hash, challenge_hash)` | Inspector | Assignment exists, unused, not older than `AssignmentTtl`. Hashes non-zero | Stores the attestation, marks the assignment used, calls `escrow.on_attestation(milestone_id, id, inspector, verdict)` |
+| `assign(escrow, milestone_id, inspector, is_recheck)` | Operator | Target accepted: `factory.is_project(escrow)` is true, or `escrow == site_registry`. Inspector active. Inspector is not one of the target's parties (`get_parties(milestone_id)`). No live assignment for that inspector on that milestone | Stores the assignment |
+| `submit_attestation(inspector, escrow, milestone_id, verdict, evidence_hash, geo_proof_hash, challenge_hash) -> u64` | Inspector | Assignment exists, unused, not older than `AssignmentTtl`. Hashes non-zero | Stores the attestation, marks the assignment used, calls `escrow.on_attestation(milestone_id, id, inspector, verdict, is_recheck)` with `is_recheck` from the assignment. Returns the attestation ID |
 | `set_operator(new)` | Governance |  | Rotates the operator key |
-| `get_inspector(addr)`, `get_attestation(id)`, `get_milestone_attestations(escrow, milestone_id)` | None |  | Read-only |
+| `get_inspector(addr) -> Inspector` (fails `InspectorNotFound`), `get_attestation(id) -> Option<Attestation>`, `get_milestone_attestations(escrow, milestone_id) -> Vec<u64>` | None |  | Read-only |
 | `version()` | None |  | Returns the version |
 
 ### Errors
@@ -193,12 +209,15 @@ pub enum DataKey {
 
 ### Types
 
+`Config`, `MilestoneInput`, `Kind` and `State` are defined in `vikaproof-shared::types` (the Factory builds `Config` and passes `MilestoneInput`s through). `Milestone` and `PendingPayee` are local.
+
 ```rust
 #[contracttype]
 pub struct Config {
     pub owner: Address,          // owner's smart wallet
     pub token: Address,          // e.g. USDC Stellar Asset Contract
     pub registry: Address,       // Attestation Registry
+    pub factory: Address,        // Project Factory that deployed this escrow
     pub governance: Address,
     pub site_id: BytesN<32>,
     pub payee_delay: u64,        // seconds, default 172_800 (48 hours)
@@ -239,22 +258,22 @@ pub struct PendingPayee {
 
 | Function | Auth | Allowed from | Effect |
 | --- | --- | --- | --- |
-| `init(config, milestones)` | Factory, once |  | Stores config and the schedule. Every milestone starts in Draft |
+| `init(config, milestones)` | `config.factory`, once |  | Requires `config.factory.require_auth()`. Stores config and the schedule. Every milestone starts in Draft |
 | `add_milestones(inputs)` | Owner | Any time | Appends milestones in Draft (for BOQ revisions) |
 | `cancel_milestone(id)` | Owner | Draft | Cancelled |
 | `set_payee(id, payee, payout_ref)` | Owner | Draft | Replaces payee and payout reference at once, since no money is at risk. Emits `payee_changed` |
-| `fund(ids)` | Owner | Draft, not paused | Pulls the exact total from the owner's wallet with `token.transfer`. Each milestone becomes Funded |
+| `fund(ids)` | Owner | Draft, not paused | Fails with `Paused` if the escrow's own `paused` flag or `factory.is_paused()` is true. Pulls the exact total from the owner's wallet with `token.transfer`. Each milestone becomes Funded |
 | `mark_ready(id)` | Milestone's ready signer | Funded | Ready. The backend sees the event and assigns an inspector |
-| `on_attestation(id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Ready, Challenged | See rules below |
+| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Ready, Challenged | See rules below |
 | `approve_early(id)` | Owner | InReview | Approved |
 | `challenge(id, reason_hash)` | Owner | InReview, before the window closes | Challenged. The backend assigns a re-check |
-| `release(id)` | Anyone | Approved, or InReview after the window closes. Not paused | Transfers the amount to the current payee. Released |
+| `release(id)` | Anyone | Approved, or InReview after the window closes. Not paused | Fails with `Paused` if the escrow's own `paused` flag or `factory.is_paused()` is true. Transfers the amount to the current payee. Released |
 | `refund(ids)` | Owner | Funded, Ready. Works while paused | Transfers the amount back to the owner. Refunded |
 | `propose_payee(id, payee, payout_ref)` | Owner | Funded, Ready, InReview, Challenged, Approved | Stores a pending change with `effective_at = now + payee_delay` |
 | `execute_payee(id)` | Owner | After `effective_at` | Replaces payee and payout reference |
 | `cancel_payee(id)` | Owner | While pending | Deletes the pending change |
-| `pause()`, `unpause()` | Governance |  | Blocks or allows `fund` and `release` |
-| `get_config()`, `get_milestone(id)`, `get_parties()`, `version()` | None |  | Read-only. `get_parties` returns owner, payees and ready signers for conflict checks |
+| `pause()`, `unpause()` | Governance |  | Blocks or allows `fund` and `release` for this escrow (see also the Factory's global pause) |
+| `get_config() -> Config`, `get_milestone(id) -> Milestone` (fails `MilestoneNotFound`), `get_pending_payee(id) -> Option<PendingPayee>`, `get_parties(milestone_id) -> Vec<Address>`, `version()` | None |  | Read-only. `get_parties` ignores `milestone_id` and returns the owner, all payees and all ready signers (project-wide conflict check) |
 
 **Attestation rules in `on_attestation`**
 
@@ -320,6 +339,7 @@ pub enum DataKey {
     SiteRegistry,             // instance
     EscrowWasmHash,           // instance: BytesN<32>
     EscrowVersion,            // instance: u32
+    Paused,                   // instance: bool, global pause flag
     IsProject(Address),       // persistent: bool
     OwnerProjects(Address),   // persistent: Vec<Address>
 }
@@ -327,11 +347,34 @@ pub enum DataKey {
 
 | Function | Auth | Effect |
 | --- | --- | --- |
-| `init(governance, registry, site_registry, escrow_wasm_hash)` | Deployer, once | Stores config |
-| `create_project(owner, token, site_id, milestones, salt)` | Owner | Refuses a site graded Rejected. Deploys an escrow with a deterministic address from `salt`, calls its `init`, records it. Returns the escrow address |
-| `is_project(escrow)` | None | Used by the Attestation Registry to reject fake escrows |
-| `list_projects(owner)` | None | The owner's escrows |
-| `set_escrow_wasm(hash)` | Governance, through the timelock | New projects use the new escrow code. Existing projects are unchanged |
+| `init(governance, registry, site_registry, escrow_wasm_hash)` | Governance, once | Stores config |
+| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself and `payee_delay` set to the default), records it. Returns the escrow address |
+| `is_project(escrow) -> bool` | None | Used by the Attestation Registry to reject fake escrows |
+| `is_paused() -> bool` | None | Global pause flag, checked by every escrow in `fund` and `release` |
+| `list_projects(owner) -> Vec<Address>` | None | The owner's escrows |
+| `set_escrow_wasm(hash)` | Governance (timelock planned, see Governance) | New projects use the new escrow code. Existing projects are unchanged |
+| `pause()`, `unpause()` | Governance | Sets or clears the global pause flag |
+| `version()` | None | Returns the version |
+
+**Errors**
+
+| Code | Name |
+| --- | --- |
+| 1 | AlreadyInitialized |
+| 2 | NotInitialized |
+| 3 | Unauthorized |
+| 4 | SiteNotFound |
+| 5 | SiteRejected |
+| 6 | Paused |
+| 7 | EmptyMilestones |
+
+**Events**
+
+| Event | Data |
+| --- | --- |
+| `project_created` | owner, escrow, site\_id |
+| `paused` / `unpaused` | (not yet specified) |
+| `escrow_wasm_set` | hash, version |
 
 Upgrading the Factory's escrow code never touches existing escrows. A project keeps the code it was created with unless its own upgrade path is used (see Governance).
 
@@ -340,11 +383,22 @@ Upgrading the Factory's escrow code never touches existing escrows. A project ke
 The Site Registry records each verified plot and its grade, so a project cannot start on land that failed the check.
 
 ```rust
+#[contracttype]
+pub enum DataKey {
+    Governance,               // instance: Address
+    Operator,                 // instance: Address
+    Registry,                 // instance: Attestation Registry address
+    NextSiteIndex,            // instance: u32
+    Site(BytesN<32>),         // persistent: Site
+    SiteByIndex(u32),         // persistent: site_id
+}
+
 #[contracttype] pub enum Grade { Pending, Approved, ApprovedWithRisk, Rejected }
 
 #[contracttype]
 pub struct Site {
     pub owner: Address,
+    pub index: u32,                   // registration order; the milestone_id in attestation calls
     pub boundary_hash: BytesN<32>,    // surveyed coordinates (used for geofencing)
     pub title_docs_hash: BytesN<32>,  // title documents bundle
     pub grade: Grade,
@@ -355,12 +409,36 @@ pub struct Site {
 
 | Function | Auth | Effect |
 | --- | --- | --- |
-| `register_site(owner, boundary_hash, title_docs_hash)` | Owner | Creates a site in Pending. Returns `site_id` (hash of owner and boundary) |
-| `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Each attestation ID must exist in the Attestation Registry |
+| `init(governance, operator, registry)` | Governance, once | Stores config |
+| `register_site(owner, boundary_hash, title_docs_hash) -> BytesN<32>` | Owner | Creates a site in Pending with the next index (`NextSiteIndex`). Returns `site_id` (hash of owner and boundary) |
+| `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Every ID passed must already be in the site's recorded `attestation_ids`, otherwise `UnknownAttestation` |
 | `update_documents(site_id, title_docs_hash)` | Owner | New documents (for example a perfected title) reset the grade to Pending |
-| `get_site(site_id)` | None | Read-only |
+| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Looks up the site at index `milestone_id`. If its grade is Pending, appends `attestation_id` to `attestation_ids`. Emits `site_attested` either way |
+| `get_parties(milestone_id) -> Vec<Address>` | None | The owner of the site at index `milestone_id` (fails `SiteNotFound`) |
+| `get_site(site_id) -> Site` (fails `SiteNotFound`), `get_grade(site_id) -> Option<Grade>`, `version()` | None | Read-only. `get_grade` implements `SiteReader` for the Factory |
 
-Site checks use the same Attestation Registry, with the escrow argument set to the Site Registry's address and the milestone ID set to 0. The Site Registry implements \`on\_attestation\` and \`get\_parties\` (returning the site owner) so the Attestation Registry can treat it like an escrow. The registry's \`init\` therefore also takes the Site Registry address.
+Site checks use the same Attestation Registry, with the escrow argument set to the Site Registry's address and the milestone ID set to the site's `index`, so every attestation names exactly one site. The Site Registry implements `on_attestation` and `get_parties` so the Attestation Registry can treat it like an escrow. The registry's `init` therefore also takes the Site Registry address.
+
+**Errors**
+
+| Code | Name |
+| --- | --- |
+| 1 | AlreadyInitialized |
+| 2 | NotInitialized |
+| 3 | Unauthorized |
+| 4 | SiteNotFound |
+| 5 | SiteExists |
+| 6 | UnknownAttestation |
+| 7 | InvalidHash |
+
+**Events**
+
+| Event | Data |
+| --- | --- |
+| `site_registered` | (not yet specified) |
+| `site_attested` | (not yet specified) |
+| `site_graded` | (not yet specified) |
+| `documents_updated` | (not yet specified) |
 
 ## Core flows
 
@@ -449,7 +527,7 @@ Governance can stop releases and upgrade shared contracts after a public delay, 
 
 **Pause**
 
-- A global pause flag lives in the Factory. Every escrow checks it, together with its own `paused` flag, in `fund` and `release`.
+- A global pause flag lives in the Factory (`DataKey::Paused`, set by `pause()`/`unpause()`, read with `is_paused()`). Every escrow checks it, together with its own `paused` flag, in `fund` and `release`, and fails with `Paused` if either is set. The Factory's `create_project` also fails while paused.
 - Pause blocks new funding and releases. Refunds to owners always keep working, so owners can exit during an incident.
 - Pausing takes effect immediately. Unpausing should need the same multisig threshold.
 
@@ -465,6 +543,8 @@ Governance can stop releases and upgrade shared contracts after a public delay, 
 Keeping the escrow immutable is deliberate. Nobody, including us, can ever change the code that holds the money. That's the strongest technical protection and the strongest argument that the company does not control customer funds. Stage-by-stage funding keeps the cost of this choice small: only one or two milestones are ever in an escrow.
 
 **Timelock**
+
+*Planned, not yet specified in detail.* The storage keys, function signatures, errors and events for the timelock are not part of v0.2 and will be specified in their own change. Until then, `set_escrow_wasm` is a governance-only function and no contract exposes `propose_upgrade`, `execute_upgrade` or `cancel_upgrade`. The intended flow:
 
 1. Governance calls `propose_upgrade(new_wasm_hash)`. The contract stores the hash with `eta = now + 7 days` and emits `upgrade_proposed`.
 2. During the delay, anyone can inspect the new code and owners can refund if they disagree.
@@ -515,8 +595,8 @@ The protocol runs with the standard Stellar toolchain; the steps below take it f
 
 **Toolchain**
 
-- Rust (stable) with the Wasm target that the current Stellar docs specify
-- Stellar CLI (`stellar`)
+- Rust (stable) with the Wasm target that the current Stellar docs specify (`wasm32v1-none`)
+- Stellar CLI (`stellar`) v30 or later; `soroban-sdk` 30 refuses to build with older versions
 - Node.js for the SDK, scripts and backend
 - Docker for a local network (Stellar Quickstart) when offline
 
@@ -535,24 +615,24 @@ The contracts reference each other, so deploy all four first, then initialise th
 stellar keys generate deployer --network testnet --fund
 
 # 1. upload escrow code (the Factory deploys copies of it)
-stellar contract upload --wasm target/.../project_escrow.wasm \
+stellar contract upload --wasm target/wasm32v1-none/release/project_escrow.wasm \
   --source deployer --network testnet          # -> ESCROW_WASM_HASH
 
 # 2. deploy the shared contracts
-stellar contract deploy --wasm target/.../attestation_registry.wasm --source deployer --network testnet   # -> REGISTRY
-stellar contract deploy --wasm target/.../project_factory.wasm      --source deployer --network testnet   # -> FACTORY
-stellar contract deploy --wasm target/.../site_registry.wasm        --source deployer --network testnet   # -> SITES
+stellar contract deploy --wasm target/wasm32v1-none/release/attestation_registry.wasm --source deployer --network testnet   # -> REGISTRY
+stellar contract deploy --wasm target/wasm32v1-none/release/project_factory.wasm      --source deployer --network testnet   # -> FACTORY
+stellar contract deploy --wasm target/wasm32v1-none/release/site_registry.wasm        --source deployer --network testnet   # -> SITES
 
-# 3. initialise with each other's addresses
-stellar contract invoke --id $REGISTRY --source deployer --network testnet -- init \
+# 3. initialise with each other's addresses (every init requires the governance signature)
+stellar contract invoke --id $REGISTRY --source governance --network testnet -- init \
   --governance $GOV --operator $OPERATOR --factory $FACTORY --site_registry $SITES --assignment_ttl 604800
-stellar contract invoke --id $FACTORY  --source deployer --network testnet -- init \
+stellar contract invoke --id $FACTORY  --source governance --network testnet -- init \
   --governance $GOV --registry $REGISTRY --site_registry $SITES --escrow_wasm_hash $ESCROW_WASM_HASH
-stellar contract invoke --id $SITES    --source deployer --network testnet -- init \
+stellar contract invoke --id $SITES    --source governance --network testnet -- init \
   --governance $GOV --operator $OPERATOR --registry $REGISTRY
 
 # 4. generate TypeScript bindings for the SDK
-stellar contract bindings typescript --network testnet --contract-id $REGISTRY --output-dir packages/sdk/src/generated/registry
+stellar contract bindings typescript --network testnet --contract-id $REGISTRY --output-dir sdk/src/generated/registry
 ```
 
 Protect `init` from being called first by someone else: require the governance address's signature inside `init`, or deploy and initialise in a single scripted step and verify the stored config right after.
@@ -647,16 +727,17 @@ An auditor should receive a frozen spec, complete tests and a threat model, so t
 
 | Threat | Defence in the contracts |
 | --- | --- |
-| Fake escrow receives attestations or impersonates a project | Registry checks `factory.is_project`; escrow checks the caller is the stored registry |
+| Fake escrow receives attestations or impersonates a project | Registry accepts a target only if `factory.is_project(target)` or it is the stored Site Registry; escrow and Site Registry check the caller is the stored registry |
 | Replayed or double-counted attestation | Assignment marked used; `passed_by` holds distinct inspectors only |
-| Inspector attests on their own project | Conflict check against `get_parties()` at assignment |
+| Inspector attests on their own project | Conflict check against `get_parties(milestone_id)` at assignment |
+| Attestation credited to the wrong site | Site checks use the site's unique `index` as `milestone_id` |
 | Release before the window closes | Timestamp check in `release`; tested at the exact boundary |
 | Payee swapped at release time | Payee read from storage only; changes after funding go through the delay |
 | Re-entrancy through the token | State updated before `token.transfer`; only trusted SEP-41 tokens accepted |
 | Funds stuck forever | Refund path for every funded state before review; refunds work while paused |
 | State archived mid-project | Bump-on-access plus a keeper; archived entries are restorable |
-| Front-run initialisation | Governance signature required inside `init` |
-| Malicious upgrade | Escrow immutable; other contracts behind a 7-day timelock |
+| Front-run initialisation | Governance signature required inside `init` (the Factory's signature for escrows) |
+| Malicious upgrade | Escrow immutable; other contracts behind a 7-day timelock (planned, see Governance) |
 
 **Before the audit**
 
@@ -697,7 +778,7 @@ The contracts, SDK and docs are public so anyone can read, verify, use and impro
 **Setup**
 
 - Licence: Apache-2.0 (permissive, with an explicit patent grant). MIT is the simpler alternative.
-- Public repo containing `contracts/`, `packages/sdk`, `apps/docs`, `scripts/`.
+- Public repo containing `contracts/`, `sdk/`, `scripts/`, `deployments/`. The docs site lives in a separate repo later.
 - `README` with what it is and a quickstart; `CONTRIBUTING` with branch, commit and review rules; `SECURITY.md` with a private disclosure address; `CODE_OF_CONDUCT`.
 - Issue labels such as `good first issue` and `help wanted`, and a public roadmap.
 - Releases tagged with changelogs, Wasm hashes and deployed addresses per network.
@@ -737,6 +818,53 @@ Build in this order. Each step ends with passing tests, so you always have a wor
 - [ ] Assignment TTL (proposed: 7 days) and the timelock length (proposed: 7 days).
 - [ ] How v1 makes inspector assignment verifiably random.
 - [ ] Lawyer review of the escrow design, especially the immutable escrow and the refund rules.
+
+## Changes since v0.1
+
+v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/spec.md` in the repository is the source of truth.
+
+**Shared conventions**
+
+1. Added the cross-contract interface table (`AttestationTarget`, `ProjectIndex`, `AttestationReader`, `SiteReader`, `EscrowInit`) and the rule that contracts call each other only through these client traits.
+2. Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Attestation`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types`.
+3. Fixed the contract tags: `"registry"`, `"escrow"`, `"factory"`, `"sites"`. Events are defined with `#[contractevent]`.
+
+**Attestation Registry**
+
+4. `init` takes `site_registry` and requires governance auth (matching the front-run defence in "Security and audit readiness"). Added `DataKey::SiteRegistry`.
+5. A target is accepted if `factory.is_project(target)` is true or `target == site_registry`.
+6. `on_attestation` has one signature everywhere, with 5 arguments: `(milestone_id, attestation_id, inspector, verdict, is_recheck)`. v0.1 had a 4-argument call in this section.
+7. The conflict check calls `get_parties(milestone_id)`.
+8. Stated return types: `submit_attestation -> u64`, `get_inspector -> Inspector`, `get_attestation -> Option<Attestation>`, `get_milestone_attestations -> Vec<u64>`.
+
+**Project Escrow**
+
+9. `Config` gains `factory: Address`. `init` requires `config.factory.require_auth()`.
+10. `fund` and `release` fail with `Paused` if the escrow's own flag or `factory.is_paused()` is set. Refunds always work.
+11. Added `get_pending_payee(id) -> Option<PendingPayee>`.
+12. `get_parties(milestone_id)` takes the milestone ID, ignores it, and returns the owner, all payees and all ready signers.
+
+**Project Factory**
+
+13. `init` requires governance auth.
+14. Added the global pause: `DataKey::Paused`, `pause()`, `unpause()` (governance) and `is_paused() -> bool`. `create_project` fails with `Paused` while paused.
+15. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
+16. Added errors (codes 1–7) and events (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
+17. Added `version()` to the function table.
+
+**Site Registry**
+
+18. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and event names.
+19. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
+20. Specified `on_attestation`: registry auth only. It appends the attestation ID while the site is Pending, and emits `site_attested` either way.
+21. `record_grade` requires every ID passed to already be in the site's recorded `attestation_ids`. v0.1 checked that it existed in the Attestation Registry.
+22. Added `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
+
+**Governance, build and repository**
+
+23. The timelock is marked *planned, not yet specified in detail*. `set_escrow_wasm` is governance-only until the timelock is specified.
+24. The toolchain requires `wasm32v1-none` and Stellar CLI v30 or later. The deploy script uses concrete Wasm paths and signs `init` calls as governance.
+25. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
 
 ## Sources
 
