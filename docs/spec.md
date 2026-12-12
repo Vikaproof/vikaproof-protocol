@@ -311,7 +311,7 @@ While a milestone is still in Draft, with no money in it, the owner can edit its
 | Code | Name |
 | --- | --- |
 | 1 | AlreadyInitialized |
-| 2 | Unauthorized |
+| 2 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
 | 3 | MilestoneNotFound |
 | 4 | WrongState |
 | 5 | InvalidAmount |
@@ -380,7 +380,7 @@ pub enum DataKey {
 | --- | --- |
 | 1 | AlreadyInitialized |
 | 2 | NotInitialized |
-| 3 | Unauthorized |
+| 3 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
 | 4 | SiteNotFound |
 | 5 | SiteRejected |
 | 6 | Paused |
@@ -453,7 +453,7 @@ Site checks use the same Attestation Registry, with the escrow argument set to t
 | --- | --- |
 | 1 | AlreadyInitialized |
 | 2 | NotInitialized |
-| 3 | Unauthorized |
+| 3 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
 | 4 | SiteNotFound |
 | 5 | SiteExists |
 | 6 | UnknownAttestation |
@@ -873,7 +873,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 8. Stated return types: `submit_attestation -> u64`, `get_inspector -> Inspector`, `get_attestation -> Option<Attestation>`, `get_milestone_attestations -> Vec<u64>`.
 9. Added `get_config() -> RegistryConfig` (`governance`, `operator`, `factory`, `site_registry`, `assignment_ttl`), error 14 `InvalidConfig` (`init` with `assignment_ttl == 0`), and the events `initialized` (governance, operator, factory, site\_registry, assignment\_ttl) and `operator_set` (old, new). `NextAttestationId` starts at 1, so 0 is never a valid attestation ID. `init` checks `AlreadyInitialized` before requiring auth.
 10. `version()` is pure and reads no storage, so it is the one call that doesn't extend the instance TTL.
-11. Error 3 `Unauthorized` is reserved and never returned: a failed `require_auth` aborts the call instead. Documented that the keeper extends TTLs with `ExtendFootprintTTL` transactions, so the contracts need no `extend_*` functions.
+11. Error `Unauthorized` is reserved and never returned in every contract (code 3 in the registry, Factory and Site Registry, code 2 in the escrow): a failed `require_auth` aborts the call instead. Documented that the keeper extends TTLs with `ExtendFootprintTTL` transactions, so the contracts need no `extend_*` functions.
 
 **Project Escrow**
 
