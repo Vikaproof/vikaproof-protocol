@@ -1,0 +1,20 @@
+[package]
+name = "integration-tests"
+description = "Cross-contract tests for the Vikaproof Protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+vikaproof-shared = { workspace = true }
+attestation-registry = { path = "../attestation-registry" }
+project-escrow = { path = "../project-escrow" }
+project-factory = { path = "../project-factory" }
+site-registry = { path = "../site-registry" }
