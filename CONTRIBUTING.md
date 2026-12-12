@@ -23,7 +23,12 @@ Everyone taking part is expected to follow our [Code of Conduct](CODE_OF_CONDUCT
 
 ## Branches
 
-Branch from `main` and name the branch by type:
+| Branch | Purpose |
+| --- | --- |
+| `main` | Production. Changes only through release PRs from `develop` |
+| `develop` | Integration. The default branch; every feature, fix and chore lands here first |
+
+**Never commit directly to `main` or `develop`.** Branch from `develop` and name the branch by type:
 
 - `feat/<short-topic>` — new functionality, e.g. `feat/escrow-fund`
 - `fix/<short-topic>` — bug fixes
@@ -52,6 +57,12 @@ Scopes are crate names (`shared`, `attestation-registry`, `project-escrow`, `pro
 - `just lint`, `just test` and `just build` must pass. CI runs the same checks.
 - Update `CHANGELOG.md` under *Unreleased*.
 - Fill in the PR template, including the spec section you implemented.
+
+### Merging and releases
+
+1. **Feature, fix and chore PRs** target `develop` and are merged with **squash or rebase**, keeping `develop`'s history linear.
+2. **Releases** are PRs from `develop` into `main`, merged with a **merge commit**.
+3. After a release is merged, tag the merge commit on `main` as `vX.Y.Z` ([Semantic Versioning](https://semver.org/)) and move the *Unreleased* entries in `CHANGELOG.md` under that version.
 
 ## Security
 

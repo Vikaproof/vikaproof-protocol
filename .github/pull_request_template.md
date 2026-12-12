@@ -1,3 +1,5 @@
+<!-- Base branch: `develop`. Only release PRs (develop -> main) target `main`. -->
+
 ## Summary
 
 <!-- What does this PR change, and why? One topic per PR. -->
@@ -12,6 +14,7 @@
 
 ## Checklist
 
+- [ ] Base branch is `develop` (only release PRs from `develop` target `main`)
 - [ ] Branch name follows `feat/…`, `fix/…` or `chore/…`
 - [ ] Commits follow Conventional Commits
 - [ ] `just lint` passes (fmt + clippy, no warnings)

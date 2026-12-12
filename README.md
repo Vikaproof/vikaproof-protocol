@@ -10,6 +10,8 @@ Vikaproof is the product; the Vikaproof Protocol is its open-source on-chain lay
 
 The specification is the source of truth: [`docs/spec.md`](docs/spec.md).
 
+Branches: `main` is production (released code only); `develop` is where development happens, and PRs target it.
+
 ## Repository layout
 
 ```
