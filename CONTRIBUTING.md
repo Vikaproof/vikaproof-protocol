@@ -2,6 +2,8 @@
 
 Thanks for helping build the Vikaproof Protocol. These contracts will hold real money, so the bar is high and the process is deliberate.
 
+Everyone taking part is expected to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Setup
 
 1. Install Rust via [rustup](https://rustup.rs). The repo's `rust-toolchain.toml` selects stable and installs `rustfmt`, `clippy` and the `wasm32v1-none` target.
