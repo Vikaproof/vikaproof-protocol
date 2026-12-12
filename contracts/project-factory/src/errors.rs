@@ -13,4 +13,5 @@ pub enum Error {
     SiteRejected = 5,
     Paused = 6,
     EmptyMilestones = 7,
+    TokenNotAllowed = 8,
 }

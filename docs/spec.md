@@ -54,7 +54,7 @@ All contracts follow the same rules for tokens, time, IDs, hashes, authorization
 
 | Topic | Convention |
 | --- | --- |
-| Token | Any SEP-41 token through its Stellar Asset Contract. v0 targets USDC. The token address is fixed per project at creation |
+| Token | A SEP-41 token through its Stellar Asset Contract, on the Factory's allowlist (`set_token_allowed`). v0 allows only the USDC Stellar Asset Contract. The token address is fixed per project at creation |
 | Amounts | `i128` in the token's smallest unit (USDC on Stellar uses 7 decimals). Every amount must be greater than zero |
 | Time | Windows and delays use the ledger timestamp in seconds (`env.ledger().timestamp()`). TTLs use ledger sequence numbers |
 | Project ID | The address of the project's escrow contract |
@@ -341,6 +341,7 @@ pub enum DataKey {
     EscrowVersion,            // instance: u32
     Paused,                   // instance: bool, global pause flag
     PayeeDelay,               // instance: u64 seconds, copied into each new escrow's Config
+    AllowedToken(Address),    // persistent: bool
     IsProject(Address),       // persistent: bool
     OwnerProjects(Address),   // persistent: Vec<Address>
 }
@@ -349,11 +350,12 @@ pub enum DataKey {
 | Function | Auth | Effect |
 | --- | --- | --- |
 | `init(governance, registry, site_registry, escrow_wasm_hash, payee_delay)` | Governance, once | Stores config |
-| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself and `payee_delay` copied from `PayeeDelay`), records it. Returns the escrow address |
+| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused, `TokenNotAllowed` when `token` is not on the allowlist, and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself and `payee_delay` copied from `PayeeDelay`), records it. Returns the escrow address |
 | `is_project(escrow) -> bool` | None | Used by the Attestation Registry to reject fake escrows |
 | `is_paused() -> bool` | None | Global pause flag, checked by every escrow in `fund` and `release` |
 | `list_projects(owner) -> Vec<Address>` | None | The owner's escrows |
 | `set_escrow_wasm(hash)` | Governance (timelock planned, see Governance) | New projects use the new escrow code. Existing projects are unchanged |
+| `set_token_allowed(token, allowed)` | Governance | Adds or removes a token from the allowlist |
 | `set_payee_delay(seconds)` | Governance | Sets `PayeeDelay` for new projects. Existing projects keep the delay in their `Config` |
 | `pause()`, `unpause()` | Governance | Sets or clears the global pause flag |
 | `version()` | None | Returns the version |
@@ -369,6 +371,7 @@ pub enum DataKey {
 | 5 | SiteRejected |
 | 6 | Paused |
 | 7 | EmptyMilestones |
+| 8 | TokenNotAllowed |
 
 **Events**
 
@@ -378,6 +381,7 @@ pub enum DataKey {
 | `paused` / `unpaused` | by |
 | `escrow_wasm_set` | hash, version |
 | `payee_delay_set` | seconds |
+| `token_allowed` | token, allowed |
 
 Upgrading the Factory's escrow code never touches existing escrows. A project keeps the code it was created with unless its own upgrade path is used (see Governance).
 
@@ -643,6 +647,10 @@ stellar contract invoke --id $FACTORY  --source governance --network testnet -- 
 stellar contract invoke --id $SITES    --source governance --network testnet -- init \
   --governance $GOV --operator $OPERATOR --registry $REGISTRY
 
+# allow the USDC Stellar Asset Contract (the only token allowed in v0)
+stellar contract invoke --id $FACTORY  --source governance --network testnet -- set_token_allowed \
+  --token $USDC --allowed true
+
 # 4. generate TypeScript bindings for the SDK
 stellar contract bindings typescript --network testnet --contract-id $REGISTRY --output-dir sdk/src/generated/registry
 ```
@@ -745,7 +753,8 @@ An auditor should receive a frozen spec, complete tests and a threat model, so t
 | Attestation credited to the wrong site | Site checks use the site's unique `index` as `milestone_id` |
 | Release before the window closes | Timestamp check in `release`; tested at the exact boundary |
 | Payee swapped at release time | Payee read from storage only; changes after funding go through the delay |
-| Re-entrancy through the token | State updated before `token.transfer`; only trusted SEP-41 tokens accepted |
+| Re-entrancy through the token | State updated before `token.transfer`; only tokens on the Factory's allowlist accepted |
+| Malicious or non-standard token (re-entrancy hooks, fee-on-transfer) | Factory token allowlist; `create_project` fails with `TokenNotAllowed` for anything else |
 | Funds stuck forever | Refund path for every funded state before review; refunds work while paused |
 | State archived mid-project | Bump-on-access plus a keeper; archived entries are restorable |
 | Front-run initialisation | Governance signature required inside `init` (the Factory's signature for escrows) |
@@ -864,6 +873,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 15. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
 16. Added errors (codes 1–7) and events with data (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
 16a. `payee_delay` is not set per project. The Factory stores `DataKey::PayeeDelay`, set by a new `init` parameter and changed by governance with `set_payee_delay(seconds)` (event `payee_delay_set`). New projects copy it into their `Config`; existing projects keep theirs. Testnet can use short values; mainnet uses 172\_800.
+16b. Added a token allowlist: `DataKey::AllowedToken(Address)`, managed by governance with `set_token_allowed(token, allowed)` (event `token_allowed`). `create_project` fails with new error 8 `TokenNotAllowed` for any other token. v0 allows only the USDC Stellar Asset Contract. This blocks malicious tokens such as re-entrancy or fee-on-transfer tokens.
 17. Added `version()` to the function table.
 
 **Site Registry**

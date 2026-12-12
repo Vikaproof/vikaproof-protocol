@@ -19,6 +19,8 @@ pub enum DataKey {
     Paused,
     /// instance: u64 seconds, copied into each new escrow's Config
     PayeeDelay,
+    /// persistent: bool, token allowlist
+    AllowedToken(Address),
     /// persistent: bool
     IsProject(Address),
     /// persistent: Vec<Address>

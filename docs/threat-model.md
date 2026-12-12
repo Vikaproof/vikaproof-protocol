@@ -1,6 +1,7 @@
 # Threat model
 
 - **Status:** Draft, started from spec v0.2 "Security and audit readiness"
+- **Resolved:** the earlier "token trust" gap is closed by the Factory token allowlist (T-14), which blocks malicious tokens such as re-entrancy or fee-on-transfer tokens.
 - **Scope:** v0 contracts (Attestation Registry, Project Escrow, Project Factory, Site Registry)
 
 This document will grow into the threat model handed to auditors, extended with off-chain threats (backend, relayer, keeper, payout partner, inspector app). Each on-chain defence should map to at least one test.
@@ -35,7 +36,7 @@ This document will grow into the threat model handed to auditors, extended with 
 | T-3 | Inspector attests on their own project or site | Conflict check against `get_parties(milestone_id)` at assignment | I-8 | TODO |
 | T-4 | Release before the window closes | Timestamp check in `release`; tested at the exact boundary | I-5 | TODO |
 | T-5 | Payee swapped at release time | Payee read from storage only; changes after funding go through the owner-signed delay | I-1, I-7 | TODO |
-| T-6 | Re-entrancy through the token | State updated before `token.transfer`; only trusted SEP-41 tokens accepted | I-2, I-3 | TODO |
+| T-6 | Re-entrancy through the token | State updated before `token.transfer`; only allowlisted tokens accepted (T-14) | I-2, I-3 | TODO |
 | T-7 | Funds stuck forever | Refund path for every funded state before review; refunds work while paused | I-10 | TODO |
 | T-8 | State archived mid-project | Bump-on-access plus a keeper; archived entries are restorable | — | TODO |
 | T-9 | Front-run initialisation | Governance signature required inside `init` (Factory signature for escrows) | — | TODO |
@@ -43,12 +44,12 @@ This document will grow into the threat model handed to auditors, extended with 
 | T-11 | Attestation credited to the wrong site | Site checks use the site's unique `index` as `milestone_id`, not a constant | — | TODO |
 | T-12 | Project created on rejected or unknown land | Factory calls `SiteReader::get_grade`; missing → `SiteNotFound`, Rejected → `SiteRejected` | — | TODO |
 | T-13 | Funding or release during an incident | Escrow checks its own `paused` flag and `factory.is_paused()` in `fund` and `release` | I-10 | TODO |
+| T-14 | Malicious or non-standard token: re-entrancy through transfer hooks, fee-on-transfer (escrow receives less than the milestone amount), or arbitrary code | Factory token allowlist managed by governance; `create_project` fails with `TokenNotAllowed` for anything else. v0 allows only the USDC Stellar Asset Contract | I-2, I-3 | TODO |
 
 ## Known gaps and open items
 
 - **Operator assignment power.** The operator chooses which inspector is assigned; collusion between operator and inspector is mitigated only by owner re-checks and public events until v1 adds verifiable randomness.
 - **Timelock not yet specified in detail.** `set_escrow_wasm` and contract upgrades are governance-only stubs until the timelock PR lands.
-- **Token trust.** The escrow assumes a well-behaved SEP-41 token fixed at creation; the Factory does not yet restrict which tokens are allowed.
 
 ## Off-chain threats (to be written)
 

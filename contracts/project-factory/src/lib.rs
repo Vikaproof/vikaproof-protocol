@@ -38,7 +38,8 @@ impl ProjectFactory {
     /// Checks the site through `SiteReader::get_grade`, deploys an escrow at a
     /// deterministic address from `salt`, calls its `init` through `EscrowInit` (copying
     /// `payee_delay` from `PayeeDelay`), records it and returns its address. Owner auth.
-    /// Fails with `Paused` when paused. See spec "Project Factory".
+    /// Fails with `Paused` when paused and `TokenNotAllowed` for a token not on the
+    /// allowlist. See spec "Project Factory".
     pub fn create_project(
         env: Env,
         owner: Address,
@@ -70,6 +71,12 @@ impl ProjectFactory {
     /// Governance auth. See spec "Project Factory".
     // TODO(timelock): gate behind propose/execute in its own PR
     pub fn set_escrow_wasm(env: Env, hash: BytesN<32>) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Adds or removes a token from the allowlist. Governance auth.
+    /// See spec "Project Factory".
+    pub fn set_token_allowed(env: Env, token: Address, allowed: bool) -> Result<(), Error> {
         todo!()
     }
 
