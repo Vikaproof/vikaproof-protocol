@@ -1,0 +1,749 @@
+# Vikaproof Protocol: On-chain Specification v0.1
+
+Dec 12, 2026 · @McDavid Ojukwu
+
+## Overview
+
+The Vikaproof Protocol is a set of Soroban contracts that releases money for a physical project only after independent inspectors attest that each stage is done. **Status: specification only.** No contract code exists yet, nothing is deployed, and nothing is audited. This document is what you build, test and audit against. Vikaproof is the product, and the Vikaproof Protocol is its open-source on-chain layer.
+
+**What the protocol guarantees**
+
+- Money for a milestone leaves escrow only to that milestone's payee, or back to the owner.
+- A release needs a set number of passing attestations from assigned, distinct inspectors, plus a closed challenge window.
+- Nobody, including the platform and governance, can withdraw or redirect escrowed funds.
+- Once a milestone is funded, a payee change needs the owner's signature and a waiting period.
+- Every inspection, release and refund is recorded on-chain and visible to anyone.
+
+**Scope**
+
+| Version | Contracts | Purpose |
+| --- | --- | --- |
+| v0 (build first) | Attestation Registry, Project Escrow, Project Factory, Site Registry | Working protocol on testnet, then mainnet after audit |
+| v1 (after pilot data) | Bond Vault, Dispute Module | Inspector bonds, slashing, on-chain dispute votes |
+
+The protocol speaks of generic deliverables and payees, not houses. Any app that pays for physical work after verification (farms, school buildings, NGO projects) can use it.
+
+## Protocol architecture
+
+Four contracts make up v0, and only the Project Escrow ever holds tokens. The others decide who may act and record what happened.
+
+&#91;embedded content: protocol architecture · 4 contracts, 4 actors\]
+
+The Factory deploys an escrow per project. The Attestation Registry checks with the Factory that an escrow is genuine before assigning inspectors, then notifies the escrow of each verdict. The Site Registry blocks projects on rejected land. Releases go from the escrow, through the USDC token contract, to the licensed partner's address. Anyone can call `release` once the rules are met, and in practice the platform's keeper does it.
+
+## Actors and permissions
+
+Six actors touch the protocol, and none of the platform-side actors can move funds.
+
+| Actor | Address type | Can | Cannot |
+| --- | --- | --- | --- |
+| Owner | Smart wallet (C-address) controlled by the owner's passkeys | Create a project, fund milestones, approve early, challenge, refund unreleased milestones, propose and execute payee changes, order a re-check | Release without the required passes. Refund a milestone in review or approved |
+| Payee | Licensed payout partner's Stellar address, with a payout reference per milestone | Receive releases. Mark a milestone ready (through a signer the owner names at creation) | Change amounts or destinations |
+| Inspector | Inspector's passkey smart wallet | Submit an attestation for a milestone assigned to them | Attest without an assignment. Attest on a project where they are owner, payee or ready-signer. Attest twice for one milestone |
+| Operator | Platform backend key (multisig recommended) | Register and suspend inspectors, assign inspectors, order re-checks, register sites, record site grades | Transfer tokens. Change payees, amounts or states except through the functions listed |
+| Governance | Multisig of team and outside signers | Pause and unpause releases, rotate the operator, propose and execute timelocked upgrades | Transfer tokens. Bypass the upgrade timelock |
+| Anyone | Any address | Call `release` once conditions are met, read all state, extend TTLs | Anything else |
+
+**Why `release` is open to anyone:** once the rules are satisfied, nobody should be able to block payment. A keeper bot run by the platform calls it in practice, but if the platform disappears, the owner, the payee or anyone else can still trigger it.
+
+**Operator power and its limits:** the operator decides which inspector is assigned. That is its most sensitive power. The owner can always order an extra re-check, assignments are public events, and v1 adds verifiable randomness.
+
+## Shared conventions
+
+All contracts follow the same rules for tokens, time, IDs, hashes, authorization and storage, so they compose cleanly.
+
+| Topic | Convention |
+| --- | --- |
+| Token | Any SEP-41 token through its Stellar Asset Contract. v0 targets USDC. The token address is fixed per project at creation |
+| Amounts | `i128` in the token's smallest unit (USDC on Stellar uses 7 decimals). Every amount must be greater than zero |
+| Time | Windows and delays use the ledger timestamp in seconds (`env.ledger().timestamp()`). TTLs use ledger sequence numbers |
+| Project ID | The address of the project's escrow contract |
+| Milestone ID | `u32`, its index in the project's schedule, starting at 0 |
+| Attestation ID | `u64`, a counter in the Attestation Registry |
+| Hashes | `BytesN<32>`, SHA-256 of a canonical manifest (sorted-key JSON). Files stay off-chain; the hash proves they were not changed |
+| Authorization | Every state-changing call starts with `require_auth()` on the acting address. Contract-to-contract trust is checked by calling `require_auth()` on the stored address of the expected caller contract |
+| Errors | One `#[contracterror]` enum per contract, `u32` codes, never reused |
+| Events | Topics `(contract_tag, event_name)`, data is a typed struct. Every state change emits one event |
+| Version | Every contract exposes `version() -> u32` |
+
+**Storage and TTL**
+
+Soroban entries expire unless their time-to-live (TTL) is extended. A build can run for one to three years, so this matters.
+
+| Data | Storage type | TTL rule |
+| --- | --- | --- |
+| Config (owner, token, registry address, site, pause flag) | Instance | Extended on every call. Extending the instance also extends the contract code |
+| Milestones, attestations, inspectors, sites | Persistent, one entry per item | Extended whenever read or written |
+| Short-lived locks, if any | Temporary | Allowed to expire; never used for money or records |
+
+Persistent and instance entries are archived, not deleted, when the TTL runs out, and can be restored. Temporary entries are deleted for good. Anyone can extend any entry's TTL, so the platform runs a keeper that extends every active project's entries well before expiry. Check current TTL limits at lab.stellar.org/network-limits rather than hard-coding them.
+
+## Attestation Registry
+
+The Attestation Registry is the core of the protocol: it decides who may inspect, records what they found, and tells the escrow. One instance serves every project.
+
+### Storage
+
+```rust
+#[contracttype]
+pub enum DataKey {
+    Governance,                          // instance: Address
+    Operator,                            // instance: Address
+    Factory,                             // instance: Address, to recognise real projects
+    AssignmentTtl,                       // instance: u64 seconds an assignment stays valid
+    NextAttestationId,                   // instance: u64
+    Inspector(Address),                  // persistent: Inspector
+    Assignment(Address, u32, Address),   // persistent: (escrow, milestone, inspector) -> Assignment
+    Attestation(u64),                    // persistent: Attestation
+    MilestoneAttestations(Address, u32), // persistent: Vec<u64>
+}
+```
+
+### Types
+
+```rust
+#[contracttype] pub enum Tier { FieldAgent, Professional }
+#[contracttype] pub enum Verdict { Pass, Partial, Fail }
+
+#[contracttype]
+pub struct Inspector {
+    pub tier: Tier,
+    pub license_hash: BytesN<32>,  // hash of the licence record kept off-chain
+    pub active: bool,
+    pub jobs_done: u32,
+    pub registered_at: u64,
+}
+
+#[contracttype]
+pub struct Assignment {
+    pub assigned_at: u64,
+    pub is_recheck: bool,
+    pub used: bool,
+}
+
+#[contracttype]
+pub struct Attestation {
+    pub escrow: Address,
+    pub milestone_id: u32,
+    pub inspector: Address,
+    pub verdict: Verdict,
+    pub evidence_hash: BytesN<32>,   // manifest of photos, video, notes on IPFS
+    pub geo_proof_hash: BytesN<32>,  // GPS readings checked against the site boundary
+    pub challenge_hash: BytesN<32>,  // one-time code shown on camera
+    pub is_recheck: bool,
+    pub timestamp: u64,
+}
+```
+
+### Functions
+
+| Function | Auth | Checks | Effect |
+| --- | --- | --- | --- |
+| `init(governance, operator, factory, assignment_ttl)` | Deployer, once | Not already initialised | Stores config |
+| `register_inspector(addr, tier, license_hash)` | Operator | Not already registered | Adds an active inspector |
+| `set_inspector_active(addr, active)` | Operator | Inspector exists | Suspends or reinstates |
+| `assign(escrow, milestone_id, inspector, is_recheck)` | Operator | Target was made by the Factory, or is the Site Registry. Inspector active. Inspector is not one of the escrow's parties (`get_parties()`). No live assignment for that inspector on that milestone | Stores the assignment |
+| `submit_attestation(inspector, escrow, milestone_id, verdict, evidence_hash, geo_proof_hash, challenge_hash)` | Inspector | Assignment exists, unused, not older than `AssignmentTtl`. Hashes non-zero | Stores the attestation, marks the assignment used, calls `escrow.on_attestation(milestone_id, id, inspector, verdict)` |
+| `set_operator(new)` | Governance |  | Rotates the operator key |
+| `get_inspector(addr)`, `get_attestation(id)`, `get_milestone_attestations(escrow, milestone_id)` | None |  | Read-only |
+| `version()` | None |  | Returns the version |
+
+### Errors
+
+| Code | Name |
+| --- | --- |
+| 1 | AlreadyInitialized |
+| 2 | NotInitialized |
+| 3 | Unauthorized |
+| 4 | InspectorNotFound |
+| 5 | InspectorInactive |
+| 6 | InspectorExists |
+| 7 | UnknownProject |
+| 8 | ConflictOfInterest |
+| 9 | AlreadyAssigned |
+| 10 | NotAssigned |
+| 11 | AssignmentUsed |
+| 12 | AssignmentExpired |
+| 13 | InvalidHash |
+
+### Events
+
+| Event | Data |
+| --- | --- |
+| `inspector_registered` | inspector, tier |
+| `inspector_status` | inspector, active |
+| `assigned` | escrow, milestone\_id, inspector, is\_recheck |
+| `attested` | attestation\_id, escrow, milestone\_id, inspector, verdict, evidence\_hash |
+
+## Project Escrow
+
+Each project gets its own escrow contract, deployed by the Factory. It holds only the milestones the owner has funded, and can send each one to exactly two places: its payee or the owner.
+
+### Storage
+
+```rust
+#[contracttype]
+pub enum DataKey {
+    Config,                // instance: Config
+    MilestoneCount,        // instance: u32
+    Milestone(u32),        // persistent: Milestone
+    PendingPayee(u32),     // persistent: PendingPayee
+}
+```
+
+### Types
+
+```rust
+#[contracttype]
+pub struct Config {
+    pub owner: Address,          // owner's smart wallet
+    pub token: Address,          // e.g. USDC Stellar Asset Contract
+    pub registry: Address,       // Attestation Registry
+    pub governance: Address,
+    pub site_id: BytesN<32>,
+    pub payee_delay: u64,        // seconds, default 172_800 (48 hours)
+    pub paused: bool,
+}
+
+#[contracttype] pub enum Kind { Document, PhysicalWork, Delivery }
+#[contracttype] pub enum State { Draft, Funded, Ready, InReview, Challenged, Approved, Released, Refunded, Cancelled }
+
+#[contracttype]
+pub struct MilestoneInput {
+    pub kind: Kind,
+    pub amount: i128,
+    pub payee: Address,           // licensed partner's payout address
+    pub payout_ref: BytesN<32>,   // hash of the payout instruction (which bank account)
+    pub ready_signer: Address,    // who may say "ready for inspection" (e.g. contractor)
+    pub required_passes: u32,     // 1, or 2 for large releases
+    pub challenge_window: u64,    // seconds, e.g. 259_200 (72 hours)
+}
+
+#[contracttype]
+pub struct Milestone {
+    pub input: MilestoneInput,
+    pub state: State,
+    pub passed_by: Vec<Address>,  // distinct inspectors who passed it
+    pub review_started_at: u64,
+}
+
+#[contracttype]
+pub struct PendingPayee {
+    pub payee: Address,
+    pub payout_ref: BytesN<32>,
+    pub effective_at: u64,
+}
+```
+
+### Functions
+
+| Function | Auth | Allowed from | Effect |
+| --- | --- | --- | --- |
+| `init(config, milestones)` | Factory, once |  | Stores config and the schedule. Every milestone starts in Draft |
+| `add_milestones(inputs)` | Owner | Any time | Appends milestones in Draft (for BOQ revisions) |
+| `cancel_milestone(id)` | Owner | Draft | Cancelled |
+| `set_payee(id, payee, payout_ref)` | Owner | Draft | Replaces payee and payout reference at once, since no money is at risk. Emits `payee_changed` |
+| `fund(ids)` | Owner | Draft, not paused | Pulls the exact total from the owner's wallet with `token.transfer`. Each milestone becomes Funded |
+| `mark_ready(id)` | Milestone's ready signer | Funded | Ready. The backend sees the event and assigns an inspector |
+| `on_attestation(id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Ready, Challenged | See rules below |
+| `approve_early(id)` | Owner | InReview | Approved |
+| `challenge(id, reason_hash)` | Owner | InReview, before the window closes | Challenged. The backend assigns a re-check |
+| `release(id)` | Anyone | Approved, or InReview after the window closes. Not paused | Transfers the amount to the current payee. Released |
+| `refund(ids)` | Owner | Funded, Ready. Works while paused | Transfers the amount back to the owner. Refunded |
+| `propose_payee(id, payee, payout_ref)` | Owner | Funded, Ready, InReview, Challenged, Approved | Stores a pending change with `effective_at = now + payee_delay` |
+| `execute_payee(id)` | Owner | After `effective_at` | Replaces payee and payout reference |
+| `cancel_payee(id)` | Owner | While pending | Deletes the pending change |
+| `pause()`, `unpause()` | Governance |  | Blocks or allows `fund` and `release` |
+| `get_config()`, `get_milestone(id)`, `get_parties()`, `version()` | None |  | Read-only. `get_parties` returns owner, payees and ready signers for conflict checks |
+
+**Attestation rules in `on_attestation`**
+
+- In Ready, a Pass from an inspector not already in `passed_by` is added. When `passed_by` reaches `required_passes`, the milestone moves to InReview and the challenge window starts.
+- In Ready, Partial or Fail changes nothing except the event. The work is fixed and inspected again.
+- In Challenged, only a re-check counts. Pass moves it to Approved. Partial or Fail clears `passed_by` and returns it to Ready.
+
+### Milestone lifecycle
+
+&#91;embedded content: milestone states · 9 states\]
+
+Refund also works from Ready, and approve\_early moves InReview straight to Approved. A failed first inspection leaves the milestone in Ready.
+
+### Why payees are locked
+
+The payee is the address that receives a milestone's money. It is written into the milestone when the project is created, so the escrow already knows exactly where the cement money goes before any money arrives. Nobody can change it at the moment of release.
+
+While a milestone is still in Draft, with no money in it, the owner can edit its payee instantly. Once it is funded, changing the payee is a deliberate two-step action: the owner proposes the change with their passkey, waits 48 hours while alerts go out by email, SMS and push, then confirms it. If someone steals the owner's unlocked phone and proposes their own address, the owner sees the alert and cancels it. The money never moves.
+
+### Errors
+
+| Code | Name |
+| --- | --- |
+| 1 | AlreadyInitialized |
+| 2 | Unauthorized |
+| 3 | MilestoneNotFound |
+| 4 | WrongState |
+| 5 | InvalidAmount |
+| 6 | Paused |
+| 7 | WindowOpen |
+| 8 | WindowClosed |
+| 9 | DuplicateInspector |
+| 10 | NoPendingPayee |
+| 11 | DelayNotElapsed |
+| 12 | EmptyInput |
+
+### Events
+
+| Event | Data |
+| --- | --- |
+| `milestones_added` | first\_id, count |
+| `funded` | ids, total |
+| `ready` | id, ready\_signer |
+| `attestation_counted` | id, attestation\_id, verdict, passes |
+| `review_started` | id, window\_ends\_at |
+| `approved` | id, early (bool) |
+| `challenged` | id, reason\_hash |
+| `released` | id, payee, amount, payout\_ref |
+| `refunded` | ids, total |
+| `payee_proposed` | id, payee, effective\_at |
+| `payee_changed` / `payee_cancelled` | id, payee |
+| `paused` / `unpaused` | by |
+
+## Project Factory
+
+The Factory deploys one Project Escrow per project from a stored Wasm hash, and is the source of truth for which escrows are genuine.
+
+```rust
+#[contracttype]
+pub enum DataKey {
+    Governance,               // instance
+    Registry,                 // instance: Attestation Registry address
+    SiteRegistry,             // instance
+    EscrowWasmHash,           // instance: BytesN<32>
+    EscrowVersion,            // instance: u32
+    IsProject(Address),       // persistent: bool
+    OwnerProjects(Address),   // persistent: Vec<Address>
+}
+```
+
+| Function | Auth | Effect |
+| --- | --- | --- |
+| `init(governance, registry, site_registry, escrow_wasm_hash)` | Deployer, once | Stores config |
+| `create_project(owner, token, site_id, milestones, salt)` | Owner | Refuses a site graded Rejected. Deploys an escrow with a deterministic address from `salt`, calls its `init`, records it. Returns the escrow address |
+| `is_project(escrow)` | None | Used by the Attestation Registry to reject fake escrows |
+| `list_projects(owner)` | None | The owner's escrows |
+| `set_escrow_wasm(hash)` | Governance, through the timelock | New projects use the new escrow code. Existing projects are unchanged |
+
+Upgrading the Factory's escrow code never touches existing escrows. A project keeps the code it was created with unless its own upgrade path is used (see Governance).
+
+## Site Registry
+
+The Site Registry records each verified plot and its grade, so a project cannot start on land that failed the check.
+
+```rust
+#[contracttype] pub enum Grade { Pending, Approved, ApprovedWithRisk, Rejected }
+
+#[contracttype]
+pub struct Site {
+    pub owner: Address,
+    pub boundary_hash: BytesN<32>,    // surveyed coordinates (used for geofencing)
+    pub title_docs_hash: BytesN<32>,  // title documents bundle
+    pub grade: Grade,
+    pub attestation_ids: Vec<u64>,    // lawyer, surveyor and inspector checks
+    pub updated_at: u64,
+}
+```
+
+| Function | Auth | Effect |
+| --- | --- | --- |
+| `register_site(owner, boundary_hash, title_docs_hash)` | Owner | Creates a site in Pending. Returns `site_id` (hash of owner and boundary) |
+| `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Each attestation ID must exist in the Attestation Registry |
+| `update_documents(site_id, title_docs_hash)` | Owner | New documents (for example a perfected title) reset the grade to Pending |
+| `get_site(site_id)` | None | Read-only |
+
+Site checks use the same Attestation Registry, with the escrow argument set to the Site Registry's address and the milestone ID set to 0. The Site Registry implements \`on\_attestation\` and \`get\_parties\` (returning the site owner) so the Attestation Registry can treat it like an escrow. The registry's \`init\` therefore also takes the Site Registry address.
+
+## Core flows
+
+Every flow follows one pattern: the owner locks money, an assigned inspector verifies, the escrow releases to a fixed payee, and the licensed partner pays naira.
+
+&#91;embedded content: happy path · 8 steps from funding to naira payout\]
+
+Steps 1 to 7 happen on-chain. Step 8 is the licensed partner's bank transfer, confirmed back to the backend for reconciliation.
+
+### Funding: getting USDC into the owner's wallet
+
+The owner needs USDC in their own smart wallet before funding any milestone. There are three routes, and the app should offer the first two:
+
+| Route | How it works | Limits and checks |
+| --- | --- | --- |
+| In-app on-ramp | A licensed on-ramp provider (SEP-24 anchor) in the owner's country takes a card or bank payment and delivers USDC to the smart wallet | Confirm the provider can deliver to a contract (C-) address. Provider limits and fees apply |
+| Transfer from an existing account | The owner already holds USDC on a regulated exchange or wallet that supports Stellar USDC, and sends it to their smart wallet address | Must be Stellar USDC, sent to the exact address |
+| Cash at a MoneyGram location | MoneyGram Ramps lets a wallet take cash in and receive USDC on Stellar | Cash only for now, 5 to 950 USDC per transaction, so better suited to Site Check or small milestones |
+
+The company never receives the money in any route. It goes from the provider straight to the owner's wallet.
+
+### Funding: putting USDC into escrow
+
+1. The owner picks the next one or two milestones in the app.
+2. The app builds a `fund(ids)` call and simulates it.
+3. The owner approves with their passkey. The signature covers both the `fund` call and the token transfer inside it.
+4. The relayer wraps the transaction, pays the network fee, and submits it.
+5. The escrow pulls the exact total from the owner's wallet. The milestones become Funded, and a `funded` event fires.
+
+The owner can refund any Funded or Ready milestone back to their wallet at any time.
+
+### Inspection and release
+
+1. The contractor (the milestone's ready signer) calls `mark_ready`.
+2. The backend sees the `ready` event and calls `assign` with a randomly chosen, conflict-free inspector.
+3. The inspector visits, captures evidence in the app, and signs `submit_attestation`.
+4. The registry calls the escrow's `on_attestation`. Once enough distinct passes arrive, the challenge window starts.
+5. After the window closes, anyone calls `release`. The platform's keeper does this automatically.
+6. The escrow sends USDC to the partner's address with the payout reference. The partner pays naira into the payee's bank account and confirms. The backend reconciles it.
+
+### Challenge
+
+1. During the window, the owner calls `challenge` with a hash of their reason.
+2. The backend assigns a different inspector with `is_recheck = true`.
+3. A passing re-check moves the milestone to Approved, ready for release. A failing one returns it to Ready.
+
+### Payee change
+
+For a milestone still in Draft, the owner calls `set_payee` and the change takes effect at once, because no money is at risk. For a funded milestone:
+
+1. The owner calls `propose_payee` with their passkey.
+2. The backend sends alerts on every channel. The change is visible on-chain.
+3. After 48 hours, the owner calls `execute_payee`, again with their passkey. Until then, they can `cancel_payee`.
+4. A release during the waiting period still goes to the current payee.
+
+## Wallets, signing and fee sponsorship
+
+Owners and inspectors use passkey smart accounts built on audited OpenZeppelin contracts, and a relayer pays every network fee.
+
+**Smart accounts**
+
+- Use the OpenZeppelin Smart Account contract with the Smart Account Kit SDK. Stellar's docs describe Smart Account Kit as built on the audited OpenZeppelin stellar-contracts account, while the older Passkey Kit wallet contract has not been independently audited.
+- Each owner and inspector gets one smart account (a C-address). Its signers are their passkeys (secp256r1, verified natively on Stellar).
+- A second passkey (second device) and a recovery signer can be added as extra signers. Adding a signer is a sensitive action, so the app enforces a re-confirmation and a 48-hour delay before it takes effect.
+
+**How a call is signed**
+
+1. The app builds the contract call and simulates it, which returns the authorization entries the call needs.
+2. The user approves with their passkey. The smart account's `__check_auth` verifies the WebAuthn signature on-chain.
+3. The signed authorization goes into the transaction, which the relayer submits.
+
+**Fee sponsorship**
+
+- A smart account cannot pay its own fees. Use OpenZeppelin Relayer, self-hosted, or OpenZeppelin's managed Stellar Channels service. Stellar's docs list it as the replacement for Launchtube, which has been discontinued.
+- The relayer wraps each transaction in a fee-bump and pays the XLM. Users never hold XLM.
+- Rate-limit the relayer per user and per contract so nobody can drain its XLM balance.
+
+**Operator and governance keys**
+
+- Operator: a multisig account, with keys held in a hardware or cloud key-management service, never in application code.
+- Governance: a multisig with signers outside the core team, for example two of three, rising to three of five at mainnet.
+
+## Governance
+
+Governance can stop releases and upgrade shared contracts after a public delay, but it can never touch escrowed funds.
+
+**Pause**
+
+- A global pause flag lives in the Factory. Every escrow checks it, together with its own `paused` flag, in `fund` and `release`.
+- Pause blocks new funding and releases. Refunds to owners always keep working, so owners can exit during an incident.
+- Pausing takes effect immediately. Unpausing should need the same multisig threshold.
+
+**Upgrades**
+
+| Contract | Upgradable | Path |
+| --- | --- | --- |
+| Project Escrow | No, in v0 | Immutable once deployed. A bug is handled by pausing, letting owners refund, and moving to new escrows from the Factory |
+| Attestation Registry | Yes | Timelocked upgrade |
+| Project Factory | Yes | Timelocked upgrade. `set_escrow_wasm` affects new projects only |
+| Site Registry | Yes | Timelocked upgrade |
+
+Keeping the escrow immutable is deliberate. Nobody, including us, can ever change the code that holds the money. That's the strongest technical protection and the strongest argument that the company does not control customer funds. Stage-by-stage funding keeps the cost of this choice small: only one or two milestones are ever in an escrow.
+
+**Timelock**
+
+1. Governance calls `propose_upgrade(new_wasm_hash)`. The contract stores the hash with `eta = now + 7 days` and emits `upgrade_proposed`.
+2. During the delay, anyone can inspect the new code and owners can refund if they disagree.
+3. After `eta`, governance calls `execute_upgrade()`, which calls `env.deployer().update_current_contract_wasm(hash)`.
+4. `cancel_upgrade()` is available until execution.
+
+**Keys**
+
+- Governance multisig: signers outside the core team, keys on hardware devices, a written signing procedure.
+- Operator rotation: governance can replace the operator at once if its key is suspected compromised. The operator can't move funds, so a stolen key can cause bad assignments, not theft.
+
+## Invariants and test plan
+
+The protocol is ready when every invariant below is checked by automated tests, including randomized ones, and none can be broken.
+
+**Invariants**
+
+| ID | Invariant |
+| --- | --- |
+| I-1 | Tokens leave an escrow only to a milestone's current payee or to the owner |
+| I-2 | For every milestone, released plus refunded never exceeds its funded amount, and each happens at most once |
+| I-3 | The escrow's token balance always equals the sum of amounts of milestones in Funded, Ready, InReview, Challenged or Approved |
+| I-4 | A release needs at least `required_passes` Pass attestations from distinct inspectors, each assigned to that milestone |
+| I-5 | A release from InReview happens only after the challenge window has closed |
+| I-6 | No function callable by the operator or governance transfers tokens |
+| I-7 | A funded milestone's payee changes only after `payee_delay`, and only with the owner's signature on both steps |
+| I-8 | An inspector can't attest on a project where they are the owner, a payee or a ready signer |
+| I-9 | Only escrows deployed by the Factory, or the Site Registry, receive attestations |
+| I-10 | Refunds work while paused; funding and releases do not |
+
+**Test layers**
+
+| Layer | What | Tooling |
+| --- | --- | --- |
+| Unit | Every function: happy path, every error code, every wrong-state call, every unauthorized caller | `soroban-sdk` test utilities, `mock_all_auths` only where auth isn't the subject |
+| Auth | Each function rejects every address except the intended one | Explicit auth mocks per address, checking the recorded auth tree |
+| State machine | Random sequences of calls across many milestones; I-1 to I-10 checked after every step | Property-based testing (for example `proptest`) |
+| Time | Windows and delays at exactly the boundary, one second before, one second after | Ledger timestamp manipulation in tests |
+| Integration | Factory, escrow, registry and site registry together, with a real token contract | Integration test crate in the workspace |
+| Testnet | The full flow with passkey accounts, the relayer and a mock partner | Scripts in `scripts/e2e` |
+| Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports |
+
+Aim for full branch coverage of the escrow and registry before the audit.
+
+## Build, deploy and operate
+
+The protocol runs with the standard Stellar toolchain; the steps below take it from an empty machine to a running testnet deployment.
+
+**Toolchain**
+
+- Rust (stable) with the Wasm target that the current Stellar docs specify
+- Stellar CLI (`stellar`)
+- Node.js for the SDK, scripts and backend
+- Docker for a local network (Stellar Quickstart) when offline
+
+**Build and test**
+
+```bash
+stellar contract build          # builds every contract in the workspace
+cargo test --workspace          # unit, property and integration tests
+```
+
+**Deploy to testnet**
+
+The contracts reference each other, so deploy all four first, then initialise them with each other's addresses.
+
+```bash
+stellar keys generate deployer --network testnet --fund
+
+# 1. upload escrow code (the Factory deploys copies of it)
+stellar contract upload --wasm target/.../project_escrow.wasm \
+  --source deployer --network testnet          # -> ESCROW_WASM_HASH
+
+# 2. deploy the shared contracts
+stellar contract deploy --wasm target/.../attestation_registry.wasm --source deployer --network testnet   # -> REGISTRY
+stellar contract deploy --wasm target/.../project_factory.wasm      --source deployer --network testnet   # -> FACTORY
+stellar contract deploy --wasm target/.../site_registry.wasm        --source deployer --network testnet   # -> SITES
+
+# 3. initialise with each other's addresses
+stellar contract invoke --id $REGISTRY --source deployer --network testnet -- init \
+  --governance $GOV --operator $OPERATOR --factory $FACTORY --site_registry $SITES --assignment_ttl 604800
+stellar contract invoke --id $FACTORY  --source deployer --network testnet -- init \
+  --governance $GOV --registry $REGISTRY --site_registry $SITES --escrow_wasm_hash $ESCROW_WASM_HASH
+stellar contract invoke --id $SITES    --source deployer --network testnet -- init \
+  --governance $GOV --operator $OPERATOR --registry $REGISTRY
+
+# 4. generate TypeScript bindings for the SDK
+stellar contract bindings typescript --network testnet --contract-id $REGISTRY --output-dir packages/sdk/src/generated/registry
+```
+
+Protect `init` from being called first by someone else: require the governance address's signature inside `init`, or deploy and initialise in a single scripted step and verify the stored config right after.
+
+**Mainnet checklist**
+
+- [ ] Audit complete, every finding fixed or accepted in writing
+- [ ] Governance and operator multisigs created, signers confirmed
+- [ ] Contracts deployed from a tagged release with reproducible builds; Wasm hashes published
+- [ ] Contract source verified and linked from the docs
+- [ ] Relayer funded, with alerts on low balance
+- [ ] Keeper running for releases and TTL extension
+- [ ] Bug bounty live
+
+**Monitoring runbook**
+
+| Alert | Trigger | Action |
+| --- | --- | --- |
+| Unreconciled release | `released` event with no partner confirmation within the agreed time | Contact the partner, hold new releases to that partner |
+| TTL running low | Any active project entry below the TTL threshold | Keeper extends it; page on-call if it fails |
+| Relayer balance low | XLM below the threshold | Top up; fees otherwise stop |
+| Unusual attestations | One inspector passing far more than average, or attestations at impossible speeds | Order re-checks, suspend if confirmed |
+| Contract error spike | Many failed calls of one type | Investigate; pause if funds could be at risk |
+| Pause procedure | Suspected exploit | Governance pauses, owners notified, refunds stay open, post-mortem published |
+
+## Developer integration
+
+Outside developers use the protocol through a TypeScript SDK that wraps the generated contract bindings, so they never assemble Soroban transactions by hand.
+
+**SDK surface (v0)**
+
+| Module | Functions |
+| --- | --- |
+| `projects` | `create(owner, token, siteId, milestones)`, `get(escrow)`, `list(owner)` |
+| `milestones` | `add`, `fund`, `markReady`, `approveEarly`, `challenge`, `release`, `refund`, `get` |
+| `payees` | `propose`, `execute`, `cancel`, `getPending` |
+| `attestations` | `assign`, `submit`, `listForMilestone`, `get` |
+| `inspectors` | `register`, `setActive`, `get` |
+| `sites` | `register`, `recordGrade`, `updateDocuments`, `get` |
+| `events` | `subscribe(escrow, handler)`, typed event decoders |
+| `config` | Network presets (testnet, mainnet) with every contract address |
+
+Every write function returns an unsigned transaction plus its authorization entries, so the integrator can sign with any wallet (passkey smart account, Freighter, a server key) and submit through any relayer.
+
+**Integration steps for a new app**
+
+1. Install the SDK and pick a network preset.
+2. Decide who your payees are (your licensed payout partner's address) and who your ready signers are.
+3. Register sites, or skip the Site Registry if your use case has no land (use a fixed site ID).
+4. Run your own inspectors through `register_inspector` with your own operator, or use ours under an agreement. The protocol doesn't care who the inspectors are.
+5. Create projects, fund milestones, and listen for events to drive your UI.
+
+**Example**
+
+```ts
+import { VikaproofProtocol } from "@vikaproof/sdk";
+
+const vp = new VikaproofProtocol({ network: "testnet" });
+
+// create a project with two milestones
+const { escrow, tx } = await vp.projects.create({
+  owner: ownerAddress,
+  token: vp.config.usdc,
+  siteId,
+  milestones: [
+    { kind: "Delivery", amount: 1_500_0000000n, payee: partnerAddress,
+      payoutRef: hash("cement-dealer-account"), readySigner: contractorAddress,
+      requiredPasses: 1, challengeWindow: 72 * 3600 },
+    { kind: "PhysicalWork", amount: 4_000_0000000n, payee: partnerAddress,
+      payoutRef: hash("contractor-account"), readySigner: contractorAddress,
+      requiredPasses: 2, challengeWindow: 72 * 3600 },
+  ],
+});
+await wallet.signAndSubmit(tx);
+
+// fund the first milestone
+await wallet.signAndSubmit(await vp.milestones.fund(escrow, [0]));
+
+// react to progress
+vp.events.subscribe(escrow, (e) => console.log(e.name, e.data));
+```
+
+The package name is a placeholder until the npm name is secured, and the amounts are examples (amounts use USDC's 7 decimals: 1,500 USDC = `1_500_0000000n`).
+
+**Docs to ship with the SDK:** quickstart, contract reference (generated from this spec), flows with diagrams, a testnet faucet guide, and an example app.
+
+## Security and audit readiness
+
+An auditor should receive a frozen spec, complete tests and a threat model, so the audit finds real issues instead of missing paperwork.
+
+**Threats the contracts must resist**
+
+| Threat | Defence in the contracts |
+| --- | --- |
+| Fake escrow receives attestations or impersonates a project | Registry checks `factory.is_project`; escrow checks the caller is the stored registry |
+| Replayed or double-counted attestation | Assignment marked used; `passed_by` holds distinct inspectors only |
+| Inspector attests on their own project | Conflict check against `get_parties()` at assignment |
+| Release before the window closes | Timestamp check in `release`; tested at the exact boundary |
+| Payee swapped at release time | Payee read from storage only; changes after funding go through the delay |
+| Re-entrancy through the token | State updated before `token.transfer`; only trusted SEP-41 tokens accepted |
+| Funds stuck forever | Refund path for every funded state before review; refunds work while paused |
+| State archived mid-project | Bump-on-access plus a keeper; archived entries are restorable |
+| Front-run initialisation | Governance signature required inside `init` |
+| Malicious upgrade | Escrow immutable; other contracts behind a 7-day timelock |
+
+**Before the audit**
+
+- [ ] Spec frozen at a tagged version, with every change since recorded
+- [ ] All invariants covered by tests, property tests passing on long runs
+- [ ] Threat model written (this table, extended with off-chain threats)
+- [ ] No `unwrap()` on user input; every failure returns a named error
+- [ ] Arithmetic checked for overflow; amounts validated as positive
+- [ ] Clippy clean, formatted, dependencies pinned
+- [ ] Budget report for each function, all within network limits
+
+**After the audit**
+
+- [ ] Findings fixed and re-reviewed
+- [ ] Audit report published in the repo
+- [ ] Bug bounty opened with clear scope and rewards
+
+Funding for the audit can come from Stellar ecosystem programmes; check current Stellar Community Fund terms when applying.
+
+## Open source plan
+
+The contracts, SDK and docs are public so anyone can read, verify, use and improve them, while the business app, operations and inspector network stay private.
+
+| Public (open source) | Private (the business) |
+| --- | --- |
+| All Soroban contracts | Owner web app, inspector app, partner portal, ops console |
+| TypeScript SDK and bindings | Backend services, assignment logic, fraud signals |
+| Protocol docs and this spec | Inspector, supplier and partner relationships |
+| Example app, test suites, deployment scripts | Customer data, pricing, brand |
+
+**Why open source the protocol**
+
+- **Trust.** Owners, partners and regulators can check that the escrow does what we say and that we cannot take funds.
+- **Adoption.** Other developers can build on it, which is the point of the protocol layer.
+- **Funding and reach.** Stellar ecosystem grants favour open-source infrastructure, and visible code builds your reputation.
+- **No real loss.** The value of the business is the verification network on the ground, which can't be copied by forking code.
+
+**Setup**
+
+- Licence: Apache-2.0 (permissive, with an explicit patent grant). MIT is the simpler alternative.
+- Public repo containing `contracts/`, `packages/sdk`, `apps/docs`, `scripts/`.
+- `README` with what it is and a quickstart; `CONTRIBUTING` with branch, commit and review rules; `SECURITY.md` with a private disclosure address; `CODE_OF_CONDUCT`.
+- Issue labels such as `good first issue` and `help wanted`, and a public roadmap.
+- Releases tagged with changelogs, Wasm hashes and deployed addresses per network.
+
+## Implementation order and definition of done
+
+Build in this order. Each step ends with passing tests, so you always have a working protocol, just a smaller one.
+
+1. **Workspace and shared crate.** Cargo workspace, shared types, error and event conventions, CI running build, tests and lint.
+2. **Trustless Work spike (time-boxed).** Check whether its escrow can enforce attestation-gated release with locked payees. If yes, adapt steps 4 and 5 to integrate it. If no, continue as written.
+3. **Attestation Registry.** Inspectors, assignments, attestations, conflict checks against a mock escrow.
+4. **Project Escrow.** Config, milestones, funding, refunds, then `on_attestation`, the challenge window, release, payee changes, pause.
+5. **Project Factory.** Deployment from a Wasm hash, `is_project`, global pause.
+6. **Site Registry.** Sites, grades, its `on_attestation` and `get_parties`.
+7. **Integration and property tests.** All invariants across all four contracts.
+8. **Testnet deployment and bindings.** Scripts from Build, deploy and operate.
+9. **SDK v0.** Wrapper over the bindings, network presets, event decoding.
+10. **End-to-end demo.** Passkey smart accounts, relayer, mock payout partner, one full project from creation to release.
+11. **Docs and example app.** Quickstart and reference published.
+12. **Audit, then mainnet.**
+
+**Definition of done for v0**
+
+- [ ] Four contracts implemented exactly to this spec (or the spec updated first)
+- [ ] Invariants I-1 to I-10 covered by passing tests
+- [ ] Deployed on testnet with published addresses and Wasm hashes
+- [ ] SDK published with a working quickstart
+- [ ] An outside developer can create a project, fund it, attest and release on testnet using only the docs
+- [ ] Audit complete before any mainnet funds
+
+## Open questions
+
+- [ ] Trustless Work: integrate or build our own escrow (step 2 of the implementation order)?
+- [ ] Which on-ramp providers deliver USDC directly to a contract (C-) address in the UK, US and Canada?
+- [ ] Which licensed Nigerian payout partner, and does it accept a payout reference per payment?
+- [ ] Default challenge window and the release size above which two passes are required.
+- [ ] Assignment TTL (proposed: 7 days) and the timelock length (proposed: 7 days).
+- [ ] How v1 makes inspector assignment verifiably random.
+- [ ] Lawyer review of the escrow design, especially the immutable escrow and the refund rules.
+
+## Sources
+
+- [Stellar docs: smart wallets](https://developers.stellar.org/docs/build/guides/contract-accounts/smart-wallets)
+- [Stellar docs: OpenZeppelin Relayer](https://developers.stellar.org/docs/tools/openzeppelin-relayer)
+- [OpenZeppelin Stellar Channels guide](https://docs.openzeppelin.com/relayer/guides/stellar-channels-guide)
+- [Stellar docs: state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
+- [Stellar docs: choosing storage](https://developers.stellar.org/docs/build/guides/storage/choosing-the-right-storage)
+- [MoneyGram Ramps overview](https://developer.moneygram.com/moneygram-developer/docs/moneygram-ramps)
+- [MoneyGram: funding Stellar wallets](https://www.moneygram.com/intl/stellarwallets)
