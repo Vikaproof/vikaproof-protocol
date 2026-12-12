@@ -77,6 +77,11 @@ impl SiteRegistry {
         todo!()
     }
 
+    /// Rotates the operator key. Governance auth. See spec "Site Registry".
+    pub fn set_operator(env: Env, new: Address) -> Result<(), Error> {
+        todo!()
+    }
+
     /// Owner of the site at index `milestone_id`. Implements `AttestationTarget`.
     /// See spec "Site Registry".
     pub fn get_parties(env: Env, milestone_id: u32) -> Result<Vec<Address>, Error> {

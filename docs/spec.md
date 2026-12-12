@@ -414,6 +414,7 @@ pub struct Site {
 | `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Every ID passed must already be in the site's recorded `attestation_ids`, otherwise `UnknownAttestation` |
 | `update_documents(site_id, title_docs_hash)` | Owner | New documents (for example a perfected title) reset the grade to Pending |
 | `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Looks up the site at index `milestone_id`. If its grade is Pending, appends `attestation_id` to `attestation_ids`. Emits `site_attested` either way, with `recorded` true only if it was appended |
+| `set_operator(new)` | Governance | Rotates the operator key |
 | `get_parties(milestone_id) -> Vec<Address>` | None | The owner of the site at index `milestone_id` (fails `SiteNotFound`) |
 | `get_site(site_id) -> Site` (fails `SiteNotFound`), `get_grade(site_id) -> Option<Grade>`, `version()` | None | Read-only. `get_grade` implements `SiteReader` for the Factory |
 
@@ -858,7 +859,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 19. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
 20. Specified `on_attestation`: registry auth only. It appends the attestation ID while the site is Pending, and emits `site_attested` either way.
 21. `record_grade` requires every ID passed to already be in the site's recorded `attestation_ids`. v0.1 checked that it existed in the Attestation Registry.
-22. Added `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
+22. Added `set_operator(new)` (governance), `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
 
 **Governance, build and repository**
 
