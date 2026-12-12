@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - CI (lint, test, Wasm build), `justfile`, repo docs, ADR template, threat model.
 - Code of Conduct (Contributor Covenant 2.1).
 - ADR 0001 accepted: build our own Project Escrow.
+- Attestation Registry: `init`, `set_operator` and `get_config` (with `RegistryConfig`), and the inspector registry (`register_inspector`, `set_inspector_active`, `get_inspector`). Typed `initialized`, `operator_set`, `inspector_registered` and `inspector_status` events, TTL extension on every access, and tests for auth, every error, events and TTL.
 
 ### Changed
 
