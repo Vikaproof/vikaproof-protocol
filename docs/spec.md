@@ -373,7 +373,7 @@ pub enum DataKey {
 | Event | Data |
 | --- | --- |
 | `project_created` | owner, escrow, site\_id |
-| `paused` / `unpaused` | (not yet specified) |
+| `paused` / `unpaused` | by |
 | `escrow_wasm_set` | hash, version |
 
 Upgrading the Factory's escrow code never touches existing escrows. A project keeps the code it was created with unless its own upgrade path is used (see Governance).
@@ -413,7 +413,7 @@ pub struct Site {
 | `register_site(owner, boundary_hash, title_docs_hash) -> BytesN<32>` | Owner | Creates a site in Pending with the next index (`NextSiteIndex`). Returns `site_id` (hash of owner and boundary) |
 | `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Every ID passed must already be in the site's recorded `attestation_ids`, otherwise `UnknownAttestation` |
 | `update_documents(site_id, title_docs_hash)` | Owner | New documents (for example a perfected title) reset the grade to Pending |
-| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Looks up the site at index `milestone_id`. If its grade is Pending, appends `attestation_id` to `attestation_ids`. Emits `site_attested` either way |
+| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Looks up the site at index `milestone_id`. If its grade is Pending, appends `attestation_id` to `attestation_ids`. Emits `site_attested` either way, with `recorded` true only if it was appended |
 | `get_parties(milestone_id) -> Vec<Address>` | None | The owner of the site at index `milestone_id` (fails `SiteNotFound`) |
 | `get_site(site_id) -> Site` (fails `SiteNotFound`), `get_grade(site_id) -> Option<Grade>`, `version()` | None | Read-only. `get_grade` implements `SiteReader` for the Factory |
 
@@ -435,10 +435,10 @@ Site checks use the same Attestation Registry, with the escrow argument set to t
 
 | Event | Data |
 | --- | --- |
-| `site_registered` | (not yet specified) |
-| `site_attested` | (not yet specified) |
-| `site_graded` | (not yet specified) |
-| `documents_updated` | (not yet specified) |
+| `site_registered` | site\_id, owner, index |
+| `site_attested` | site\_id, attestation\_id, verdict, recorded (bool) |
+| `site_graded` | site\_id, grade |
+| `documents_updated` | site\_id, title\_docs\_hash |
 
 ## Core flows
 
@@ -849,12 +849,12 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 13. `init` requires governance auth.
 14. Added the global pause: `DataKey::Paused`, `pause()`, `unpause()` (governance) and `is_paused() -> bool`. `create_project` fails with `Paused` while paused.
 15. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
-16. Added errors (codes 1–7) and events (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
+16. Added errors (codes 1–7) and events with data (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
 17. Added `version()` to the function table.
 
 **Site Registry**
 
-18. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and event names.
+18. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and events with data.
 19. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
 20. Specified `on_attestation`: registry auth only. It appends the attestation ID while the site is Pending, and emits `site_attested` either way.
 21. `record_grade` requires every ID passed to already be in the site's recorded `attestation_ids`. v0.1 checked that it existed in the Attestation Registry.
