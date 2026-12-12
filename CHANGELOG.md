@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Scaffolds for the Attestation Registry, Project Escrow, Project Factory and Site Registry: interfaces, storage keys, types, errors and event names. Function bodies are `todo!()` except `version()`.
 - `integration-tests` crate with a `Setup` helper.
 - CI (lint, test, Wasm build), `justfile`, repo docs, ADR template, threat model.
+- Code of Conduct (Contributor Covenant 2.1).
+- ADR 0001 accepted: build our own Project Escrow.
 
 ### Changed
 
