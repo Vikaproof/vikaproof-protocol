@@ -65,7 +65,7 @@ All contracts follow the same rules for tokens, time, IDs, hashes, authorization
 | Errors | One `#[contracterror]` enum per contract, `u32` codes, never reused |
 | Events | Topics `(contract_tag, event_name)`, data is a typed struct, defined with `#[contractevent(topics = ["<tag>", "<name>"])]`. Tags: `"registry"`, `"escrow"`, `"factory"`, `"sites"`. Every state change emits one event |
 | Version | Every contract exposes `version() -> u32` |
-| Shared crate | Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Attestation`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types` and are re-exported by each contract. Contract-only types stay in their contract |
+| Shared crate | Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types` and are re-exported by each contract. Contract-only types stay in their contract |
 
 **Cross-contract interfaces**
 
@@ -75,7 +75,6 @@ Contracts never depend on each other's crates. They call each other through clie
 | --- | --- | --- | --- |
 | `AttestationTarget` | `on_attestation(milestone_id: u32, attestation_id: u64, inspector: Address, verdict: Verdict, is_recheck: bool)`, `get_parties(milestone_id: u32) -> Vec<Address>` | Project Escrow, Site Registry | Attestation Registry |
 | `ProjectIndex` | `is_project(escrow: Address) -> bool`, `is_paused() -> bool` | Project Factory | Attestation Registry, Project Escrow |
-| `AttestationReader` | `get_attestation(id: u64) -> Option<Attestation>` | Attestation Registry | Site Registry |
 | `SiteReader` | `get_grade(site_id: BytesN<32>) -> Option<Grade>` | Site Registry | Project Factory |
 | `EscrowInit` | `init(config: Config, milestones: Vec<MilestoneInput>)` | Project Escrow | Project Factory |
 
@@ -115,7 +114,7 @@ pub enum DataKey {
 
 ### Types
 
-`Tier`, `Verdict` and `Attestation` are defined in `vikaproof-shared::types` (the Site Registry reads attestations). `Inspector` and `Assignment` are local.
+`Tier` and `Verdict` are defined in `vikaproof-shared::types`. `Inspector`, `Assignment` and `Attestation` are local.
 
 ```rust
 #[contracttype] pub enum Tier { FieldAgent, Professional }
@@ -402,8 +401,14 @@ pub struct Site {
     pub boundary_hash: BytesN<32>,    // surveyed coordinates (used for geofencing)
     pub title_docs_hash: BytesN<32>,  // title documents bundle
     pub grade: Grade,
-    pub attestation_ids: Vec<u64>,    // lawyer, surveyor and inspector checks
+    pub attestations: Vec<SiteAttestation>, // lawyer, surveyor and inspector checks
     pub updated_at: u64,
+}
+
+#[contracttype]
+pub struct SiteAttestation {
+    pub id: u64,          // Attestation Registry ID
+    pub verdict: Verdict,
 }
 ```
 
@@ -411,9 +416,9 @@ pub struct Site {
 | --- | --- | --- |
 | `init(governance, operator, registry)` | Governance, once | Stores config |
 | `register_site(owner, boundary_hash, title_docs_hash) -> BytesN<32>` | Owner | Creates a site in Pending with the next index (`NextSiteIndex`). Returns `site_id` (hash of owner and boundary) |
-| `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Every ID passed must already be in the site's recorded `attestation_ids`, otherwise `UnknownAttestation` |
+| `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Every ID passed must already be in the site's recorded `attestations`, otherwise `UnknownAttestation`. Grading `Approved` or `ApprovedWithRisk` needs at least one passed ID whose recorded verdict is `Pass`, otherwise `NoPassingAttestation`. `Rejected` needs none |
 | `update_documents(site_id, title_docs_hash)` | Owner | New documents (for example a perfected title) reset the grade to Pending |
-| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Looks up the site at index `milestone_id`. If its grade is Pending, appends `attestation_id` to `attestation_ids`. Emits `site_attested` either way, with `recorded` true only if it was appended |
+| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Looks up the site at index `milestone_id`. If its grade is Pending, appends `SiteAttestation { id: attestation_id, verdict }` to `attestations`. Emits `site_attested` either way, with `recorded` true only if it was appended |
 | `set_operator(new)` | Governance | Rotates the operator key |
 | `get_parties(milestone_id) -> Vec<Address>` | None | The owner of the site at index `milestone_id` (fails `SiteNotFound`) |
 | `get_site(site_id) -> Site` (fails `SiteNotFound`), `get_grade(site_id) -> Option<Grade>`, `version()` | None | Read-only. `get_grade` implements `SiteReader` for the Factory |
@@ -431,6 +436,7 @@ Site checks use the same Attestation Registry, with the escrow argument set to t
 | 5 | SiteExists |
 | 6 | UnknownAttestation |
 | 7 | InvalidHash |
+| 8 | NoPassingAttestation |
 
 **Events**
 
@@ -826,8 +832,8 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 
 **Shared conventions**
 
-1. Added the cross-contract interface table (`AttestationTarget`, `ProjectIndex`, `AttestationReader`, `SiteReader`, `EscrowInit`) and the rule that contracts call each other only through these client traits.
-2. Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Attestation`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types`.
+1. Added the cross-contract interface table (`AttestationTarget`, `ProjectIndex`, `SiteReader`, `EscrowInit`) and the rule that contracts call each other only through these client traits.
+2. Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types`.
 3. Fixed the contract tags: `"registry"`, `"escrow"`, `"factory"`, `"sites"`. Events are defined with `#[contractevent]`.
 
 **Attestation Registry**
@@ -858,7 +864,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 18. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and events with data.
 19. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
 20. Specified `on_attestation`: registry auth only. It appends the attestation ID while the site is Pending, and emits `site_attested` either way.
-21. `record_grade` requires every ID passed to already be in the site's recorded `attestation_ids`. v0.1 checked that it existed in the Attestation Registry.
+21. `Site.attestation_ids: Vec<u64>` is replaced by `attestations: Vec<SiteAttestation>` (`id`, `verdict`), filled by `on_attestation`. `record_grade` requires every ID passed to already be recorded on the site (v0.1 checked that it existed in the Attestation Registry). Grading `Approved` or `ApprovedWithRisk` needs at least one passed ID with verdict `Pass` (new error 8 `NoPassingAttestation`). The Site Registry no longer reads the Attestation Registry, so there is no `AttestationReader` interface and `Attestation` is local to the registry.
 22. Added `set_operator(new)` (governance), `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
 
 **Governance, build and repository**

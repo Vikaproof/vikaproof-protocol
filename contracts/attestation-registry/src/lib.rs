@@ -94,7 +94,7 @@ impl AttestationRegistry {
         todo!()
     }
 
-    /// Implements `AttestationReader`. See spec "Attestation Registry > Functions".
+    /// See spec "Attestation Registry > Functions".
     pub fn get_attestation(env: Env, id: u64) -> Option<Attestation> {
         todo!()
     }

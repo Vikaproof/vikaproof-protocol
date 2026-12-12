@@ -13,4 +13,5 @@ pub enum Error {
     SiteExists = 5,
     UnknownAttestation = 6,
     InvalidHash = 7,
+    NoPassingAttestation = 8,
 }

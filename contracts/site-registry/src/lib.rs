@@ -16,7 +16,7 @@ mod test;
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
 
 pub use errors::Error;
-pub use types::{Grade, Site, Verdict};
+pub use types::{Grade, Site, SiteAttestation, Verdict};
 
 #[contract]
 pub struct SiteRegistry;
@@ -44,7 +44,8 @@ impl SiteRegistry {
         todo!()
     }
 
-    /// Sets the grade. Every ID passed must already be in the site's `attestation_ids`.
+    /// Sets the grade. Every ID passed must already be in the site's `attestations`;
+    /// `Approved` and `ApprovedWithRisk` need at least one of them with verdict `Pass`.
     /// Operator auth. See spec "Site Registry".
     pub fn record_grade(
         env: Env,
@@ -64,8 +65,9 @@ impl SiteRegistry {
         todo!()
     }
 
-    /// Appends `attestation_id` to the site at index `milestone_id` while it is Pending.
-    /// Registry auth only. Implements `AttestationTarget`. See spec "Site Registry".
+    /// Records `(attestation_id, verdict)` on the site at index `milestone_id` while it is
+    /// Pending. Registry auth only. Implements `AttestationTarget`.
+    /// See spec "Site Registry".
     pub fn on_attestation(
         env: Env,
         milestone_id: u32,

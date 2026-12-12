@@ -15,7 +15,16 @@ pub struct Site {
     /// Title documents bundle.
     pub title_docs_hash: BytesN<32>,
     pub grade: Grade,
-    /// Lawyer, surveyor and inspector checks.
-    pub attestation_ids: Vec<u64>,
+    /// Lawyer, surveyor and inspector checks, recorded by `on_attestation`.
+    pub attestations: Vec<SiteAttestation>,
     pub updated_at: u64,
+}
+
+/// An attestation recorded on a site while it was Pending.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SiteAttestation {
+    /// Attestation Registry ID.
+    pub id: u64,
+    pub verdict: Verdict,
 }

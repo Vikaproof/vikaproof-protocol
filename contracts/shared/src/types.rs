@@ -57,25 +57,6 @@ pub enum Grade {
     Rejected,
 }
 
-/// A recorded inspection. Stored by the Attestation Registry, read by the Site Registry.
-/// See spec "Attestation Registry > Types".
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Attestation {
-    pub escrow: Address,
-    pub milestone_id: u32,
-    pub inspector: Address,
-    pub verdict: Verdict,
-    /// Manifest of photos, video, notes on IPFS.
-    pub evidence_hash: BytesN<32>,
-    /// GPS readings checked against the site boundary.
-    pub geo_proof_hash: BytesN<32>,
-    /// One-time code shown on camera.
-    pub challenge_hash: BytesN<32>,
-    pub is_recheck: bool,
-    pub timestamp: u64,
-}
-
 /// Per-project escrow configuration. Built by the Factory, stored by the escrow.
 /// See spec "Project Escrow > Types".
 #[contracttype]

@@ -8,7 +8,7 @@
 
 use soroban_sdk::{contractclient, Address, BytesN, Env, Vec};
 
-use crate::types::{Attestation, Config, Grade, MilestoneInput, Verdict};
+use crate::types::{Config, Grade, MilestoneInput, Verdict};
 
 /// Something an inspector can attest on: a Project Escrow, or the Site Registry.
 /// Called by the Attestation Registry.
@@ -35,12 +35,6 @@ pub trait AttestationTarget {
 pub trait ProjectIndex {
     fn is_project(env: Env, escrow: Address) -> bool;
     fn is_paused(env: Env) -> bool;
-}
-
-/// Read access to recorded attestations. Implemented by the Attestation Registry.
-#[contractclient(name = "AttestationReaderClient")]
-pub trait AttestationReader {
-    fn get_attestation(env: Env, id: u64) -> Option<Attestation>;
 }
 
 /// Read access to site grades. Implemented by the Site Registry, called by the Factory.
