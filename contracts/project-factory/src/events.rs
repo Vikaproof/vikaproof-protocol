@@ -11,3 +11,5 @@ pub const PAUSED: &str = "paused";
 pub const UNPAUSED: &str = "unpaused";
 /// Data: hash, version
 pub const ESCROW_WASM_SET: &str = "escrow_wasm_set";
+/// Data: seconds
+pub const PAYEE_DELAY_SET: &str = "payee_delay_set";

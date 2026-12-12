@@ -2,10 +2,6 @@
 
 use soroban_sdk::{contracttype, Address, BytesN};
 
-/// Default delay before a proposed payee change on a funded milestone takes effect
-/// (48 hours). See spec "Project Escrow > Types".
-pub const DEFAULT_PAYEE_DELAY: u64 = 172_800;
-
 /// Inspector tier. See spec "Attestation Registry > Types".
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,7 +68,7 @@ pub struct Config {
     pub factory: Address,
     pub governance: Address,
     pub site_id: BytesN<32>,
-    /// Seconds, default [`DEFAULT_PAYEE_DELAY`].
+    /// Seconds, copied from the Factory's `PayeeDelay` at creation (mainnet: 172_800).
     pub payee_delay: u64,
     pub paused: bool,
 }

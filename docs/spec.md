@@ -219,7 +219,7 @@ pub struct Config {
     pub factory: Address,        // Project Factory that deployed this escrow
     pub governance: Address,
     pub site_id: BytesN<32>,
-    pub payee_delay: u64,        // seconds, default 172_800 (48 hours)
+    pub payee_delay: u64,        // seconds, copied from the Factory's PayeeDelay at creation (mainnet: 172_800, 48 hours)
     pub paused: bool,
 }
 
@@ -340,6 +340,7 @@ pub enum DataKey {
     EscrowWasmHash,           // instance: BytesN<32>
     EscrowVersion,            // instance: u32
     Paused,                   // instance: bool, global pause flag
+    PayeeDelay,               // instance: u64 seconds, copied into each new escrow's Config
     IsProject(Address),       // persistent: bool
     OwnerProjects(Address),   // persistent: Vec<Address>
 }
@@ -347,12 +348,13 @@ pub enum DataKey {
 
 | Function | Auth | Effect |
 | --- | --- | --- |
-| `init(governance, registry, site_registry, escrow_wasm_hash)` | Governance, once | Stores config |
-| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself and `payee_delay` set to the default), records it. Returns the escrow address |
+| `init(governance, registry, site_registry, escrow_wasm_hash, payee_delay)` | Governance, once | Stores config |
+| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself and `payee_delay` copied from `PayeeDelay`), records it. Returns the escrow address |
 | `is_project(escrow) -> bool` | None | Used by the Attestation Registry to reject fake escrows |
 | `is_paused() -> bool` | None | Global pause flag, checked by every escrow in `fund` and `release` |
 | `list_projects(owner) -> Vec<Address>` | None | The owner's escrows |
 | `set_escrow_wasm(hash)` | Governance (timelock planned, see Governance) | New projects use the new escrow code. Existing projects are unchanged |
+| `set_payee_delay(seconds)` | Governance | Sets `PayeeDelay` for new projects. Existing projects keep the delay in their `Config` |
 | `pause()`, `unpause()` | Governance | Sets or clears the global pause flag |
 | `version()` | None | Returns the version |
 
@@ -375,6 +377,7 @@ pub enum DataKey {
 | `project_created` | owner, escrow, site\_id |
 | `paused` / `unpaused` | by |
 | `escrow_wasm_set` | hash, version |
+| `payee_delay_set` | seconds |
 
 Upgrading the Factory's escrow code never touches existing escrows. A project keeps the code it was created with unless its own upgrade path is used (see Governance).
 
@@ -635,7 +638,8 @@ stellar contract deploy --wasm target/wasm32v1-none/release/site_registry.wasm  
 stellar contract invoke --id $REGISTRY --source governance --network testnet -- init \
   --governance $GOV --operator $OPERATOR --factory $FACTORY --site_registry $SITES --assignment_ttl 604800
 stellar contract invoke --id $FACTORY  --source governance --network testnet -- init \
-  --governance $GOV --registry $REGISTRY --site_registry $SITES --escrow_wasm_hash $ESCROW_WASM_HASH
+  --governance $GOV --registry $REGISTRY --site_registry $SITES --escrow_wasm_hash $ESCROW_WASM_HASH \
+  --payee_delay 300   # short for testnet; mainnet uses 172800 (48 hours)
 stellar contract invoke --id $SITES    --source governance --network testnet -- init \
   --governance $GOV --operator $OPERATOR --registry $REGISTRY
 
@@ -859,6 +863,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 14. Added the global pause: `DataKey::Paused`, `pause()`, `unpause()` (governance) and `is_paused() -> bool`. `create_project` fails with `Paused` while paused.
 15. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
 16. Added errors (codes 1–7) and events with data (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
+16a. `payee_delay` is not set per project. The Factory stores `DataKey::PayeeDelay`, set by a new `init` parameter and changed by governance with `set_payee_delay(seconds)` (event `payee_delay_set`). New projects copy it into their `Config`; existing projects keep theirs. Testnet can use short values; mainnet uses 172\_800.
 17. Added `version()` to the function table.
 
 **Site Registry**

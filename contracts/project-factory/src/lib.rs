@@ -30,14 +30,15 @@ impl ProjectFactory {
         registry: Address,
         site_registry: Address,
         escrow_wasm_hash: BytesN<32>,
+        payee_delay: u64,
     ) -> Result<(), Error> {
         todo!()
     }
 
     /// Checks the site through `SiteReader::get_grade`, deploys an escrow at a
-    /// deterministic address from `salt`, calls its `init` through `EscrowInit`, records
-    /// it and returns its address. Owner auth. Fails with `Paused` when paused.
-    /// See spec "Project Factory".
+    /// deterministic address from `salt`, calls its `init` through `EscrowInit` (copying
+    /// `payee_delay` from `PayeeDelay`), records it and returns its address. Owner auth.
+    /// Fails with `Paused` when paused. See spec "Project Factory".
     pub fn create_project(
         env: Env,
         owner: Address,
@@ -69,6 +70,12 @@ impl ProjectFactory {
     /// Governance auth. See spec "Project Factory".
     // TODO(timelock): gate behind propose/execute in its own PR
     pub fn set_escrow_wasm(env: Env, hash: BytesN<32>) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Sets `PayeeDelay` for new projects; existing projects keep theirs. Governance auth.
+    /// See spec "Project Factory".
+    pub fn set_payee_delay(env: Env, seconds: u64) -> Result<(), Error> {
         todo!()
     }
 
