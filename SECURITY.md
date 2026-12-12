@@ -14,6 +14,8 @@ The contracts are a **specification and scaffold: not deployed and not audited**
 2. Click **Report a vulnerability** ([direct link](https://github.com/vikaproof/vikaproof-protocol/security/advisories/new)).
 3. Describe the issue, its impact, and steps or a test that reproduce it.
 
+If you can't use GitHub private vulnerability reporting, email [ojukwulevichinedu@gmail.com](mailto:ojukwulevichinedu@gmail.com) instead.
+
 **Never open a public issue, discussion or pull request for a vulnerability**, and do not disclose it elsewhere until a fix is released and we have agreed on disclosure.
 
 We aim to acknowledge reports within 3 working days and to keep you updated until the issue is resolved. We will credit you in the advisory unless you prefer otherwise.
