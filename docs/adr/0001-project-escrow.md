@@ -1,8 +1,8 @@
 # ADR 0001: Project Escrow implementation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
-- **Deciders:**
+- **Deciders:** @Levi-Ojukwu
 - **Spec sections:** "Project Escrow", "Governance", "Invariants and test plan", "Implementation order" step 2
 
 ## Context
@@ -45,8 +45,16 @@ Implement the Project Escrow exactly as specified in `docs/spec.md`.
 
 ## Decision
 
-<!-- To be decided after the Trustless Work spike. -->
+**Build our own Project Escrow (Option B)**, as specified in `docs/spec.md`.
+
+Reasons:
+
+1. **Trustless Work's dispute resolver can redirect funds to any address.** That breaks invariant I-1 (tokens leave an escrow only to the milestone's payee or the owner) and undermines our non-custodial position.
+2. **Its documentation does not confirm that a contract address can hold the Approver role**, so the Attestation Registry may not be able to act as the approver.
+3. **We need N distinct inspector passes plus a challenge window** (I-4, I-5). A single approver signature does not model this.
 
 ## Consequences
 
-<!-- To be filled in with the decision. -->
+- We own the escrow code and its full audit scope.
+- We keep the escrow's rules minimal and the contract immutable once deployed (spec "Governance > Upgrades"), so the code that holds money is small, auditable and cannot be changed by anyone, including us.
+- Spec "Implementation order" step 2 (the Trustless Work spike) is closed; steps 4 and 5 proceed as written.

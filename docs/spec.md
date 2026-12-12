@@ -832,7 +832,7 @@ Build in this order. Each step ends with passing tests, so you always have a wor
 
 ## Open questions
 
-- [ ] Trustless Work: integrate or build our own escrow (step 2 of the implementation order)?
+- [x] Trustless Work: integrate or build our own escrow (step 2 of the implementation order)? **Decided: build our own** ([ADR 0001](adr/0001-project-escrow.md)).
 - [ ] Which on-ramp providers deliver USDC directly to a contract (C-) address in the UK, US and Canada?
 - [ ] Which licensed Nigerian payout partner, and does it accept a payout reference per payment?
 - [ ] Default challenge window and the release size above which two passes are required.
@@ -889,6 +889,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 23. The timelock is marked *planned, not yet specified in detail*. `set_escrow_wasm` is governance-only until the timelock is specified.
 24. The toolchain requires `wasm32v1-none` and Stellar CLI v30 or later. The deploy script uses concrete Wasm paths and signs `init` calls as governance.
 25. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
+26. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
 
 ## Sources
 
