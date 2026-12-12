@@ -14,7 +14,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - Code of Conduct (Contributor Covenant 2.1).
 - ADR 0001 accepted: build our own Project Escrow.
 - Attestation Registry: `init`, `set_operator` and `get_config` (with `RegistryConfig`), and the inspector registry (`register_inspector`, `set_inspector_active`, `get_inspector`). Typed `initialized`, `operator_set`, `inspector_registered` and `inspector_status` events, TTL extension on every access, and tests for auth, every error, events and TTL.
+- Attestation Registry: `assign` with target, inspector, conflict-of-interest, re-check and expiry checks, the typed `assigned` event, and `get_assignment`. Test-only mock Factory and target contracts.
 
 ### Changed
 
+- Attestation Registry: `escrow` renamed `target` in `assign`, `submit_attestation`, `get_milestone_attestations`, `Attestation` and the `assigned`/`attested` events (interface change).
 - Specification bumped to v0.2. See "Changes since v0.1" in `docs/spec.md`.
