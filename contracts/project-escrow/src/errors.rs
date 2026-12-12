@@ -18,4 +18,5 @@ pub enum Error {
     NoPendingPayee = 10,
     DelayNotElapsed = 11,
     EmptyInput = 12,
+    NotInitialized = 13,
 }

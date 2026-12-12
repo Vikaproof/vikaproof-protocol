@@ -136,25 +136,27 @@ impl ProjectEscrow {
         todo!()
     }
 
-    /// See spec "Project Escrow > Functions".
-    pub fn get_config(env: Env) -> Config {
+    /// Fails with `NotInitialized` if config is missing. See spec "Project Escrow > Functions".
+    pub fn get_config(env: Env) -> Result<Config, Error> {
         todo!()
     }
 
+    /// Fails with `NotInitialized` if config is missing.
     /// See spec "Project Escrow > Functions".
     pub fn get_milestone(env: Env, id: u32) -> Result<Milestone, Error> {
         todo!()
     }
 
+    /// Fails with `NotInitialized` if config is missing.
     /// See spec "Project Escrow > Functions".
-    pub fn get_pending_payee(env: Env, id: u32) -> Option<PendingPayee> {
+    pub fn get_pending_payee(env: Env, id: u32) -> Result<Option<PendingPayee>, Error> {
         todo!()
     }
 
     /// Owner, all payees and all ready signers; `milestone_id` is ignored (project-wide
-    /// conflict check). Implements `AttestationTarget`.
-    /// See spec "Project Escrow > Functions".
-    pub fn get_parties(env: Env, milestone_id: u32) -> Vec<Address> {
+    /// conflict check). Fails with `NotInitialized` if config is missing. Implements
+    /// `AttestationTarget`. See spec "Project Escrow > Functions".
+    pub fn get_parties(env: Env, milestone_id: u32) -> Result<Vec<Address>, Error> {
         todo!()
     }
 

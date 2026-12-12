@@ -272,7 +272,7 @@ pub struct PendingPayee {
 | `execute_payee(id)` | Owner | After `effective_at` | Replaces payee and payout reference |
 | `cancel_payee(id)` | Owner | While pending | Deletes the pending change |
 | `pause()`, `unpause()` | Governance |  | Blocks or allows `fund` and `release` for this escrow (see also the Factory's global pause) |
-| `get_config() -> Config`, `get_milestone(id) -> Milestone` (fails `MilestoneNotFound`), `get_pending_payee(id) -> Option<PendingPayee>`, `get_parties(milestone_id) -> Vec<Address>`, `version()` | None |  | Read-only. `get_parties` ignores `milestone_id` and returns the owner, all payees and all ready signers (project-wide conflict check) |
+| `get_config() -> Config`, `get_milestone(id) -> Milestone` (fails `MilestoneNotFound`), `get_pending_payee(id) -> Option<PendingPayee>`, `get_parties(milestone_id) -> Vec<Address>`, `version()` | None |  | Read-only. Every getter except `version` fails with `NotInitialized` if config is missing. `get_parties` ignores `milestone_id` and returns the owner, all payees and all ready signers (project-wide conflict check) |
 
 **Attestation rules in `on_attestation`**
 
@@ -308,6 +308,7 @@ While a milestone is still in Draft, with no money in it, the owner can edit its
 | 10 | NoPendingPayee |
 | 11 | DelayNotElapsed |
 | 12 | EmptyInput |
+| 13 | NotInitialized |
 
 ### Events
 
@@ -850,6 +851,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 10. `fund` and `release` fail with `Paused` if the escrow's own flag or `factory.is_paused()` is set. Refunds always work.
 11. Added `get_pending_payee(id) -> Option<PendingPayee>`.
 12. `get_parties(milestone_id)` takes the milestone ID, ignores it, and returns the owner, all payees and all ready signers.
+12a. Added error 13 `NotInitialized`, returned by every getter (`get_config`, `get_milestone`, `get_pending_payee`, `get_parties`) when config is missing.
 
 **Project Factory**
 
