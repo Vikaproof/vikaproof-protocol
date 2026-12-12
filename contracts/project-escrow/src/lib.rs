@@ -1,0 +1,165 @@
+//! Project Escrow: holds a project's funded milestones and sends each one to exactly two
+//! places, its payee or the owner. Deployed per project by the Factory. Immutable in v0.
+//! See spec "Project Escrow".
+#![no_std]
+// Function bodies are stubs until each feature lands; remove once all are implemented.
+#![allow(unused_variables)]
+
+pub mod errors;
+pub mod events;
+pub mod storage;
+pub mod types;
+
+#[cfg(test)]
+mod test;
+
+use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
+
+pub use errors::Error;
+pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
+
+#[contract]
+pub struct ProjectEscrow;
+
+#[contractimpl]
+impl ProjectEscrow {
+    /// Stores config and the schedule; every milestone starts in Draft. Requires
+    /// `config.factory.require_auth()`, once. Implements `EscrowInit`.
+    /// See spec "Project Escrow > Functions".
+    pub fn init(env: Env, config: Config, milestones: Vec<MilestoneInput>) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Appends milestones in Draft (BOQ revisions). Owner auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn add_milestones(env: Env, inputs: Vec<MilestoneInput>) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Draft -> Cancelled. Owner auth. See spec "Project Escrow > Functions".
+    pub fn cancel_milestone(env: Env, id: u32) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Replaces payee and payout reference at once while in Draft. Owner auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn set_payee(
+        env: Env,
+        id: u32,
+        payee: Address,
+        payout_ref: BytesN<32>,
+    ) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Pulls the exact total from the owner; each milestone Draft -> Funded. Owner auth.
+    /// Fails with `Paused` if this escrow or the Factory is paused.
+    /// See spec "Project Escrow > Functions".
+    pub fn fund(env: Env, ids: Vec<u32>) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Funded -> Ready. Milestone's ready signer auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn mark_ready(env: Env, id: u32) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Counts a verdict. Attestation Registry only. Implements `AttestationTarget`.
+    /// See spec "Project Escrow > Attestation rules in on_attestation".
+    pub fn on_attestation(
+        env: Env,
+        milestone_id: u32,
+        attestation_id: u64,
+        inspector: Address,
+        verdict: Verdict,
+        is_recheck: bool,
+    ) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// InReview -> Approved. Owner auth. See spec "Project Escrow > Functions".
+    pub fn approve_early(env: Env, id: u32) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// InReview -> Challenged, before the window closes. Owner auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn challenge(env: Env, id: u32, reason_hash: BytesN<32>) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Transfers the amount to the current payee. Anyone. Fails with `Paused` if this
+    /// escrow or the Factory is paused. See spec "Project Escrow > Functions".
+    pub fn release(env: Env, id: u32) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Transfers amounts back to the owner from Funded or Ready. Owner auth. Works while
+    /// paused. See spec "Project Escrow > Functions".
+    pub fn refund(env: Env, ids: Vec<u32>) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Stores a pending payee change with `effective_at = now + payee_delay`. Owner auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn propose_payee(
+        env: Env,
+        id: u32,
+        payee: Address,
+        payout_ref: BytesN<32>,
+    ) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Applies the pending payee change after `effective_at`. Owner auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn execute_payee(env: Env, id: u32) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Deletes the pending payee change. Owner auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn cancel_payee(env: Env, id: u32) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Blocks `fund` and `release`. Governance auth.
+    /// See spec "Project Escrow > Functions" and "Governance > Pause".
+    pub fn pause(env: Env) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// Allows `fund` and `release`. Governance auth.
+    /// See spec "Project Escrow > Functions" and "Governance > Pause".
+    pub fn unpause(env: Env) -> Result<(), Error> {
+        todo!()
+    }
+
+    /// See spec "Project Escrow > Functions".
+    pub fn get_config(env: Env) -> Config {
+        todo!()
+    }
+
+    /// See spec "Project Escrow > Functions".
+    pub fn get_milestone(env: Env, id: u32) -> Result<Milestone, Error> {
+        todo!()
+    }
+
+    /// See spec "Project Escrow > Functions".
+    pub fn get_pending_payee(env: Env, id: u32) -> Option<PendingPayee> {
+        todo!()
+    }
+
+    /// Owner, all payees and all ready signers; `milestone_id` is ignored (project-wide
+    /// conflict check). Implements `AttestationTarget`.
+    /// See spec "Project Escrow > Functions".
+    pub fn get_parties(env: Env, milestone_id: u32) -> Vec<Address> {
+        todo!()
+    }
+
+    /// See spec "Shared conventions".
+    pub fn version(_env: Env) -> u32 {
+        1
+    }
+}

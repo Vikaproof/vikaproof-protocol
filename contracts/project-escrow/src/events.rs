@@ -1,0 +1,33 @@
+//! Event names. Topics are `(CONTRACT_TAG, <name>)`.
+//! See spec "Project Escrow > Events" and `vikaproof_shared::events`.
+
+pub use vikaproof_shared::events::TAG_ESCROW as CONTRACT_TAG;
+
+/// Data: first_id, count
+pub const MILESTONES_ADDED: &str = "milestones_added";
+/// Data: ids, total
+pub const FUNDED: &str = "funded";
+/// Data: id, ready_signer
+pub const READY: &str = "ready";
+/// Data: id, attestation_id, verdict, passes
+pub const ATTESTATION_COUNTED: &str = "attestation_counted";
+/// Data: id, window_ends_at
+pub const REVIEW_STARTED: &str = "review_started";
+/// Data: id, early
+pub const APPROVED: &str = "approved";
+/// Data: id, reason_hash
+pub const CHALLENGED: &str = "challenged";
+/// Data: id, payee, amount, payout_ref
+pub const RELEASED: &str = "released";
+/// Data: ids, total
+pub const REFUNDED: &str = "refunded";
+/// Data: id, payee, effective_at
+pub const PAYEE_PROPOSED: &str = "payee_proposed";
+/// Data: id, payee
+pub const PAYEE_CHANGED: &str = "payee_changed";
+/// Data: id, payee
+pub const PAYEE_CANCELLED: &str = "payee_cancelled";
+/// Data: by
+pub const PAUSED: &str = "paused";
+/// Data: by
+pub const UNPAUSED: &str = "unpaused";
