@@ -11,6 +11,19 @@ use vikaproof_shared::types::Verdict;
 enum MockKey {
     Project(Address),
     Parties,
+    Calls,
+    Fail,
+}
+
+/// One recorded `on_attestation` call.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OnAttestationCall {
+    pub milestone_id: u32,
+    pub attestation_id: u64,
+    pub inspector: Address,
+    pub verdict: Verdict,
+    pub is_recheck: bool,
 }
 
 /// A Factory whose project list is set by the test.
@@ -41,7 +54,7 @@ impl ProjectIndex for MockFactory {
 }
 
 /// An escrow or Site Registry whose parties are set by the test (the same list for every
-/// milestone).
+/// milestone). It records each `on_attestation` call and can be told to fail.
 #[contract]
 pub struct MockTarget;
 
@@ -50,18 +63,47 @@ impl MockTarget {
     pub fn set_parties(env: Env, parties: Vec<Address>) {
         env.storage().instance().set(&MockKey::Parties, &parties);
     }
+
+    /// When true, `on_attestation` panics.
+    pub fn set_fail(env: Env, fail: bool) {
+        env.storage().instance().set(&MockKey::Fail, &fail);
+    }
+
+    pub fn calls(env: Env) -> Vec<OnAttestationCall> {
+        env.storage()
+            .instance()
+            .get(&MockKey::Calls)
+            .unwrap_or(Vec::new(&env))
+    }
 }
 
 #[contractimpl]
 impl AttestationTarget for MockTarget {
     fn on_attestation(
-        _env: Env,
-        _milestone_id: u32,
-        _attestation_id: u64,
-        _inspector: Address,
-        _verdict: Verdict,
-        _is_recheck: bool,
+        env: Env,
+        milestone_id: u32,
+        attestation_id: u64,
+        inspector: Address,
+        verdict: Verdict,
+        is_recheck: bool,
     ) {
+        if env
+            .storage()
+            .instance()
+            .get(&MockKey::Fail)
+            .unwrap_or(false)
+        {
+            panic!("mock target: on_attestation failed");
+        }
+        let mut calls = Self::calls(env.clone());
+        calls.push_back(OnAttestationCall {
+            milestone_id,
+            attestation_id,
+            inspector,
+            verdict,
+            is_recheck,
+        });
+        env.storage().instance().set(&MockKey::Calls, &calls);
     }
 
     fn get_parties(env: Env, _milestone_id: u32) -> Vec<Address> {

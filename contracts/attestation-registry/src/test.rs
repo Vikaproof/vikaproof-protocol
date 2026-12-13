@@ -11,8 +11,12 @@ use soroban_sdk::{
 use vikaproof_shared::ttl::{BUMP_AMOUNT, BUMP_THRESHOLD, DAY_IN_LEDGERS};
 
 use super::*;
-use crate::events::{Assigned, Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
-use crate::mocks::{MockFactory, MockFactoryClient, MockTarget, MockTargetClient};
+use crate::events::{
+    Assigned, Attested, Initialized, InspectorRegistered, InspectorStatus, OperatorSet,
+};
+use crate::mocks::{
+    MockFactory, MockFactoryClient, MockTarget, MockTargetClient, OnAttestationCall,
+};
 use crate::storage::DataKey;
 
 const ASSIGNMENT_TTL: u64 = 604_800;
@@ -180,6 +184,87 @@ impl Setup<'_> {
         })
     }
 
+    /// A new active inspector assigned to `(target, milestone_id)`.
+    fn assigned(&self, target: &Address, milestone_id: u32, is_recheck: bool) -> Address {
+        let inspector = self.inspector();
+        self.client
+            .assign(target, &milestone_id, &inspector, &is_recheck);
+        inspector
+    }
+
+    fn submit(
+        &self,
+        inspector: &Address,
+        target: &Address,
+        milestone_id: u32,
+        verdict: Verdict,
+    ) -> u64 {
+        let [e, g, c] = hashes(&self.env);
+        self.client
+            .submit_attestation(inspector, target, &milestone_id, &verdict, &e, &g, &c)
+    }
+
+    fn try_submit_with(
+        &self,
+        inspector: &Address,
+        target: &Address,
+        milestone_id: u32,
+        [e, g, c]: [BytesN<32>; 3],
+    ) -> Result<u64, Error> {
+        flatten(self.client.try_submit_attestation(
+            inspector,
+            target,
+            &milestone_id,
+            &Verdict::Pass,
+            &e,
+            &g,
+            &c,
+        ))
+    }
+
+    fn try_submit(
+        &self,
+        inspector: &Address,
+        target: &Address,
+        milestone_id: u32,
+    ) -> Result<u64, Error> {
+        self.try_submit_with(inspector, target, milestone_id, hashes(&self.env))
+    }
+
+    fn next_attestation_id(&self) -> Option<u64> {
+        self.env.as_contract(&self.id, || {
+            self.env
+                .storage()
+                .instance()
+                .get(&DataKey::NextAttestationId)
+        })
+    }
+
+    fn attestation_ttl(&self, id: u64) -> u32 {
+        self.env.as_contract(&self.id, || {
+            self.env
+                .storage()
+                .persistent()
+                .get_ttl(&DataKey::Attestation(id))
+        })
+    }
+
+    fn list_ttl(&self, target: &Address, milestone_id: u32) -> u32 {
+        self.env.as_contract(&self.id, || {
+            self.env
+                .storage()
+                .persistent()
+                .get_ttl(&DataKey::MilestoneAttestations(
+                    target.clone(),
+                    milestone_id,
+                ))
+        })
+    }
+
+    fn calls(&self, target: &Address) -> soroban_sdk::Vec<OnAttestationCall> {
+        MockTargetClient::new(&self.env, target).calls()
+    }
+
     fn inspector_ttl(&self, inspector: &Address) -> u32 {
         self.env.as_contract(&self.id, || {
             self.env
@@ -192,6 +277,15 @@ impl Setup<'_> {
 
 fn license(env: &Env) -> BytesN<32> {
     BytesN::from_array(env, &[7u8; 32])
+}
+
+/// Distinct non-zero evidence, geo-proof and challenge hashes.
+fn hashes(env: &Env) -> [BytesN<32>; 3] {
+    [
+        BytesN::from_array(env, &[1u8; 32]),
+        BytesN::from_array(env, &[2u8; 32]),
+        BytesN::from_array(env, &[3u8; 32]),
+    ]
 }
 
 fn zero_hash(env: &Env) -> BytesN<32> {
@@ -1040,4 +1134,395 @@ fn assignment_ttl_is_bumped_on_write_and_by_get_assignment() {
         s.assignment_ttl(&target, MILESTONE, &inspector),
         BUMP_AMOUNT
     );
+}
+
+// ---------------------------------------------------------------- submit_attestation
+
+#[test]
+fn submit_stores_attestation_and_notifies_target() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    s.env.ledger().set_timestamp(T0 + 60);
+
+    let id = s.submit(&inspector, &target, MILESTONE, Verdict::Pass);
+
+    assert_eq!(id, 1);
+    let [e, g, c] = hashes(&s.env);
+    assert_eq!(
+        s.client.get_attestation(&id),
+        Some(Attestation {
+            target: target.clone(),
+            milestone_id: MILESTONE,
+            inspector: inspector.clone(),
+            verdict: Verdict::Pass,
+            evidence_hash: e,
+            geo_proof_hash: g,
+            challenge_hash: c,
+            is_recheck: false,
+            timestamp: T0 + 60,
+        })
+    );
+    assert_eq!(
+        s.client.get_milestone_attestations(&target, &MILESTONE),
+        vec![&s.env, 1u64]
+    );
+    assert_eq!(
+        s.client.get_assignment(&target, &MILESTONE, &inspector),
+        Some(Assignment {
+            assigned_at: T0,
+            is_recheck: false,
+            used: true,
+        })
+    );
+    assert_eq!(s.client.get_inspector(&inspector).jobs_done, 1);
+    assert_eq!(s.next_attestation_id(), Some(2));
+    assert_eq!(
+        s.calls(&target),
+        vec![
+            &s.env,
+            OnAttestationCall {
+                milestone_id: MILESTONE,
+                attestation_id: 1,
+                inspector,
+                verdict: Verdict::Pass,
+                is_recheck: false,
+            }
+        ]
+    );
+}
+
+#[test]
+fn attestation_ids_are_sequential_and_listed_in_order() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let first = s.assigned(&target, MILESTONE, false);
+    let second = s.assigned(&target, MILESTONE, false);
+
+    assert_eq!(s.submit(&first, &target, MILESTONE, Verdict::Pass), 1);
+    assert_eq!(s.submit(&second, &target, MILESTONE, Verdict::Fail), 2);
+
+    assert_eq!(
+        s.client.get_milestone_attestations(&target, &MILESTONE),
+        vec![&s.env, 1u64, 2u64]
+    );
+    let calls = s.calls(&target);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.get_unchecked(0).inspector, first);
+    assert_eq!(calls.get_unchecked(1).attestation_id, 2);
+    assert_eq!(calls.get_unchecked(1).verdict, Verdict::Fail);
+}
+
+#[test]
+fn recheck_attestation_carries_is_recheck() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, true);
+
+    let id = s.submit(&inspector, &target, MILESTONE, Verdict::Partial);
+
+    assert!(s.client.get_attestation(&id).is_some_and(|a| a.is_recheck));
+    assert!(s.calls(&target).get_unchecked(0).is_recheck);
+}
+
+#[test]
+fn submit_on_site_registry_notifies_site_registry() {
+    let s = Setup::initialized();
+    let site_index = 4;
+    let inspector = s.assigned(&s.site_registry, site_index, false);
+
+    let id = s.submit(&inspector, &s.site_registry, site_index, Verdict::Pass);
+
+    assert_eq!(
+        s.client
+            .get_milestone_attestations(&s.site_registry, &site_index),
+        vec![&s.env, id]
+    );
+    assert_eq!(
+        s.calls(&s.site_registry).get_unchecked(0).milestone_id,
+        site_index
+    );
+}
+
+#[test]
+fn jobs_done_counts_every_verdict() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    for (milestone_id, verdict) in [
+        (0, Verdict::Fail),
+        (1, Verdict::Partial),
+        (2, Verdict::Pass),
+    ] {
+        s.client.assign(&target, &milestone_id, &inspector, &false);
+        s.submit(&inspector, &target, milestone_id, verdict);
+    }
+    assert_eq!(s.client.get_inspector(&inspector).jobs_done, 3);
+}
+
+#[test]
+fn submit_emits_attested() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    s.submit(&inspector, &target, MILESTONE, Verdict::Pass);
+    assert_eq!(
+        s.env.events().all(),
+        [Attested {
+            attestation_id: 1,
+            target,
+            milestone_id: MILESTONE,
+            inspector,
+            verdict: Verdict::Pass,
+            evidence_hash: hashes(&s.env)[0].clone(),
+        }
+        .to_xdr(&s.env, &s.id)]
+    );
+}
+
+#[test]
+fn submit_is_authorised_by_inspector_only() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    s.submit(&inspector, &target, MILESTONE, Verdict::Pass);
+    let [e, g, c] = hashes(&s.env);
+    s.assert_only_auth(
+        &inspector,
+        "submit_attestation",
+        (inspector.clone(), target, MILESTONE, Verdict::Pass, e, g, c).into_val(&s.env),
+    );
+}
+
+#[test]
+fn submit_fails_when_wrong_address_signs() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    let [e, g, c] = hashes(&s.env);
+    let args: soroban_sdk::Vec<Val> = (
+        inspector.clone(),
+        target.clone(),
+        MILESTONE,
+        Verdict::Pass,
+        e.clone(),
+        g.clone(),
+        c.clone(),
+    )
+        .into_val(&s.env);
+
+    s.sign_as(&s.operator, "submit_attestation", args.clone());
+    assert_auth_failed(s.client.try_submit_attestation(
+        &inspector,
+        &target,
+        &MILESTONE,
+        &Verdict::Pass,
+        &e,
+        &g,
+        &c,
+    ));
+
+    s.sign_as(&inspector, "submit_attestation", args);
+    assert_eq!(s.try_submit(&inspector, &target, MILESTONE), Ok(1));
+}
+
+#[test]
+fn submit_before_init_fails_with_not_initialized() {
+    let s = Setup::new();
+    s.env.mock_all_auths();
+    let target = Address::generate(&s.env);
+    let inspector = Address::generate(&s.env);
+    assert_eq!(
+        s.try_submit(&inspector, &target, MILESTONE),
+        Err(Error::NotInitialized)
+    );
+}
+
+#[test]
+fn submit_unknown_inspector_fails_with_inspector_not_found() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let unknown = Address::generate(&s.env);
+    assert_eq!(
+        s.try_submit(&unknown, &target, MILESTONE),
+        Err(Error::InspectorNotFound)
+    );
+}
+
+#[test]
+fn suspended_inspector_cannot_submit_on_existing_assignment() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    s.client.set_inspector_active(&inspector, &false);
+    assert_eq!(
+        s.try_submit(&inspector, &target, MILESTONE),
+        Err(Error::InspectorInactive)
+    );
+}
+
+#[test]
+fn submit_with_any_zero_hash_fails_with_invalid_hash() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    for position in 0..3 {
+        let mut hs = hashes(&s.env);
+        hs[position] = zero_hash(&s.env);
+        assert_eq!(
+            s.try_submit_with(&inspector, &target, MILESTONE, hs),
+            Err(Error::InvalidHash),
+            "zero hash at position {position}"
+        );
+    }
+}
+
+#[test]
+fn submit_without_assignment_fails_with_not_assigned() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.inspector();
+    assert_eq!(
+        s.try_submit(&inspector, &target, MILESTONE),
+        Err(Error::NotAssigned)
+    );
+}
+
+#[test]
+fn second_submit_fails_with_assignment_used() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    s.submit(&inspector, &target, MILESTONE, Verdict::Pass);
+    assert_eq!(
+        s.try_submit(&inspector, &target, MILESTONE),
+        Err(Error::AssignmentUsed)
+    );
+}
+
+#[test]
+fn submit_at_expiry_boundary_succeeds() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+
+    s.env.ledger().set_timestamp(T0 + ASSIGNMENT_TTL);
+    assert_eq!(s.try_submit(&inspector, &target, MILESTONE), Ok(1));
+}
+
+#[test]
+fn submit_one_second_after_expiry_fails_with_assignment_expired() {
+    let s = Setup::initialized();
+    s.env.ledger().set_timestamp(T0);
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+
+    s.env.ledger().set_timestamp(T0 + ASSIGNMENT_TTL + 1);
+    assert_eq!(
+        s.try_submit(&inspector, &target, MILESTONE),
+        Err(Error::AssignmentExpired)
+    );
+}
+
+/// Asserts no submission by `inspector` on `(target, MILESTONE)` left any trace.
+fn assert_nothing_recorded(s: &Setup, target: &Address, inspector: &Address) {
+    assert_eq!(s.client.get_attestation(&1), None);
+    assert_eq!(
+        s.client.get_milestone_attestations(target, &MILESTONE),
+        soroban_sdk::Vec::<u64>::new(&s.env)
+    );
+    assert!(s
+        .client
+        .get_assignment(target, &MILESTONE, inspector)
+        .is_some_and(|a| !a.used));
+    assert_eq!(s.client.get_inspector(inspector).jobs_done, 0);
+    assert_eq!(s.next_attestation_id(), Some(1));
+    assert_eq!(s.calls(target).len(), 0);
+}
+
+#[test]
+fn failing_target_callback_reverts_the_whole_submission() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    MockTargetClient::new(&s.env, &target).set_fail(&true);
+
+    let [e, g, c] = hashes(&s.env);
+    let r = s.client.try_submit_attestation(
+        &inspector,
+        &target,
+        &MILESTONE,
+        &Verdict::Pass,
+        &e,
+        &g,
+        &c,
+    );
+    assert_eq!(r.err(), Some(Err(soroban_sdk::InvokeError::Abort)));
+    // The `attested` event published before the callback is rolled back too.
+    assert_eq!(s.env.events().all().events().len(), 0);
+
+    assert_nothing_recorded(&s, &target, &inspector);
+}
+
+#[test]
+fn inspector_who_became_a_party_cannot_submit() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    // E.g. the owner named the inspector as a payee after assignment.
+    s.set_parties(&target, vec![&s.env, inspector.clone()]);
+
+    assert_eq!(
+        s.try_submit(&inspector, &target, MILESTONE),
+        Err(Error::ConflictOfInterest)
+    );
+    assert_nothing_recorded(&s, &target, &inspector);
+}
+
+#[test]
+fn unrelated_party_added_after_assignment_does_not_block_submit() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    s.set_parties(&target, vec![&s.env, Address::generate(&s.env)]);
+
+    assert_eq!(s.try_submit(&inspector, &target, MILESTONE), Ok(1));
+}
+
+// ---------------------------------------------------------------- attestation reads
+
+#[test]
+fn attestation_reads_for_unknown_inputs_are_empty() {
+    let s = Setup::initialized();
+    let target = s.project();
+    assert_eq!(s.client.get_attestation(&0), None);
+    assert_eq!(s.client.get_attestation(&1), None);
+    assert_eq!(
+        s.client.get_milestone_attestations(&target, &MILESTONE),
+        soroban_sdk::Vec::<u64>::new(&s.env)
+    );
+}
+
+#[test]
+fn attestation_and_list_ttls_are_bumped_on_write_and_by_getters() {
+    let s = Setup::initialized();
+    let target = s.project();
+    let inspector = s.assigned(&target, MILESTONE, false);
+    let id = s.submit(&inspector, &target, MILESTONE, Verdict::Pass);
+    assert_eq!(s.attestation_ttl(id), BUMP_AMOUNT);
+    assert_eq!(s.list_ttl(&target, MILESTONE), BUMP_AMOUNT);
+
+    let elapsed = 91 * DAY_IN_LEDGERS;
+    s.env.ledger().with_mut(|l| l.sequence_number += elapsed);
+    assert!(s.attestation_ttl(id) < BUMP_THRESHOLD);
+    assert!(s.list_ttl(&target, MILESTONE) < BUMP_THRESHOLD);
+
+    s.client.get_attestation(&id);
+    assert_eq!(s.attestation_ttl(id), BUMP_AMOUNT);
+    assert!(s.list_ttl(&target, MILESTONE) < BUMP_THRESHOLD);
+
+    s.client.get_milestone_attestations(&target, &MILESTONE);
+    assert_eq!(s.list_ttl(&target, MILESTONE), BUMP_AMOUNT);
 }

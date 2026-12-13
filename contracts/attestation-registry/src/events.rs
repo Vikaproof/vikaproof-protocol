@@ -3,7 +3,9 @@
 
 use soroban_sdk::{contractevent, Address};
 
-use crate::types::Tier;
+use soroban_sdk::BytesN;
+
+use crate::types::{Tier, Verdict};
 
 pub use vikaproof_shared::events::TAG_REGISTRY as CONTRACT_TAG;
 
@@ -12,7 +14,6 @@ pub const OPERATOR_SET: &str = "operator_set";
 pub const INSPECTOR_REGISTERED: &str = "inspector_registered";
 pub const INSPECTOR_STATUS: &str = "inspector_status";
 pub const ASSIGNED: &str = "assigned";
-/// Data: attestation_id, target, milestone_id, inspector, verdict, evidence_hash
 pub const ATTESTED: &str = "attested";
 
 #[contractevent(topics = ["registry", "initialized"])]
@@ -53,4 +54,15 @@ pub struct Assigned {
     pub milestone_id: u32,
     pub inspector: Address,
     pub is_recheck: bool,
+}
+
+#[contractevent(topics = ["registry", "attested"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Attested {
+    pub attestation_id: u64,
+    pub target: Address,
+    pub milestone_id: u32,
+    pub inspector: Address,
+    pub verdict: Verdict,
+    pub evidence_hash: BytesN<32>,
 }

@@ -33,7 +33,7 @@ This document will grow into the threat model handed to auditors, extended with 
 | --- | --- | --- | --- | --- |
 | T-1 | Fake escrow receives attestations or impersonates a project | Registry accepts a target only if `factory.is_project(target)` or it is the stored Site Registry; escrow and Site Registry check the caller is the stored registry (`require_auth`) | I-9 | TODO |
 | T-2 | Replayed or double-counted attestation | Assignment marked used; `passed_by` holds distinct inspectors only | I-4 | TODO |
-| T-3 | Inspector attests on their own project or site | Conflict check against `get_parties(milestone_id)` at assignment | I-8 | TODO |
+| T-3 | Inspector attests on their own project or site | Conflict check against `get_parties(milestone_id)` at assignment and again at submission (parties can change after assignment) | I-8 | `inspector_who_became_a_party_cannot_submit`, `assign_party_fails_with_conflict_of_interest` |
 | T-4 | Release before the window closes | Timestamp check in `release`; tested at the exact boundary | I-5 | TODO |
 | T-5 | Payee swapped at release time | Payee read from storage only; changes after funding go through the owner-signed delay | I-1, I-7 | TODO |
 | T-6 | Re-entrancy through the token | State updated before `token.transfer`; only allowlisted tokens accepted (T-14) | I-2, I-3 | TODO |
