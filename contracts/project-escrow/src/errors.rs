@@ -19,4 +19,8 @@ pub enum Error {
     DelayNotElapsed = 11,
     EmptyInput = 12,
     NotInitialized = 13,
+    /// An amount total would overflow `i128`.
+    Overflow = 14,
+    /// `required_passes` or `challenge_window` is zero, or the payee is the escrow itself.
+    InvalidMilestone = 15,
 }

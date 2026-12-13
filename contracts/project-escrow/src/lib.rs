@@ -14,6 +14,9 @@ pub mod types;
 mod test;
 
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
+use vikaproof_shared::ttl::bump_instance;
+
+use events::MilestonesAdded;
 
 pub use errors::Error;
 pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
@@ -27,7 +30,34 @@ impl ProjectEscrow {
     /// `config.factory.require_auth()`, once. Implements `EscrowInit`.
     /// See spec "Project Escrow > Functions".
     pub fn init(env: Env, config: Config, milestones: Vec<MilestoneInput>) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        if storage::is_initialized(&env) {
+            return Err(Error::AlreadyInitialized);
+        }
+        config.factory.require_auth();
+        if milestones.is_empty() {
+            return Err(Error::EmptyInput);
+        }
+        for input in milestones.iter() {
+            validate_input(&env, &input)?;
+        }
+
+        storage::set_config(&env, &config);
+        let mut count: u32 = 0;
+        for input in milestones.iter() {
+            let milestone = Milestone {
+                input,
+                state: State::Draft,
+                passed_by: Vec::new(&env),
+                review_started_at: 0,
+            };
+            storage::set_milestone(&env, count, &milestone);
+            count = count.checked_add(1).ok_or(Error::Overflow)?;
+        }
+        storage::set_milestone_count(&env, count);
+
+        MilestonesAdded { first_id: 0, count }.publish(&env);
+        Ok(())
     }
 
     /// Appends milestones in Draft (BOQ revisions). Owner auth.
@@ -138,13 +168,16 @@ impl ProjectEscrow {
 
     /// Fails with `NotInitialized` if config is missing. See spec "Project Escrow > Functions".
     pub fn get_config(env: Env) -> Result<Config, Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)
     }
 
     /// Fails with `NotInitialized` if config is missing.
     /// See spec "Project Escrow > Functions".
     pub fn get_milestone(env: Env, id: u32) -> Result<Milestone, Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?;
+        storage::milestone(&env, id)
     }
 
     /// Fails with `NotInitialized` if config is missing.
@@ -164,4 +197,24 @@ impl ProjectEscrow {
     pub fn version(_env: Env) -> u32 {
         1
     }
+}
+
+/// Rejects a non-positive amount (`InvalidAmount`), a zero `required_passes` or
+/// `challenge_window`, or a payee that is the escrow itself (`InvalidMilestone`).
+fn validate_input(env: &Env, input: &MilestoneInput) -> Result<(), Error> {
+    if input.amount <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+    if input.required_passes == 0 || input.challenge_window == 0 {
+        return Err(Error::InvalidMilestone);
+    }
+    validate_payee(env, &input.payee)
+}
+
+/// The escrow can never be a milestone's payee.
+fn validate_payee(env: &Env, payee: &Address) -> Result<(), Error> {
+    if *payee == env.current_contract_address() {
+        return Err(Error::InvalidMilestone);
+    }
+    Ok(())
 }

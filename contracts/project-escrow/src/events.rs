@@ -1,9 +1,10 @@
 //! Event names. Topics are `(CONTRACT_TAG, <name>)`.
 //! See spec "Project Escrow > Events" and `vikaproof_shared::events`.
 
+use soroban_sdk::contractevent;
+
 pub use vikaproof_shared::events::TAG_ESCROW as CONTRACT_TAG;
 
-/// Data: first_id, count
 pub const MILESTONES_ADDED: &str = "milestones_added";
 /// Data: ids, total
 pub const FUNDED: &str = "funded";
@@ -31,3 +32,10 @@ pub const PAYEE_CANCELLED: &str = "payee_cancelled";
 pub const PAUSED: &str = "paused";
 /// Data: by
 pub const UNPAUSED: &str = "unpaused";
+
+#[contractevent(topics = ["escrow", "milestones_added"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestonesAdded {
+    pub first_id: u32,
+    pub count: u32,
+}
