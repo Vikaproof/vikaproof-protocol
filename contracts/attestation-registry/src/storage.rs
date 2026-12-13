@@ -108,6 +108,59 @@ pub(crate) fn set_assignment(
     bump_persistent(env, &key);
 }
 
+/// The next attestation ID to hand out.
+pub(crate) fn next_attestation_id(env: &Env) -> Result<u64, Error> {
+    env.storage()
+        .instance()
+        .get(&DataKey::NextAttestationId)
+        .ok_or(Error::NotInitialized)
+}
+
+pub(crate) fn set_next_attestation_id(env: &Env, id: u64) {
+    env.storage()
+        .instance()
+        .set(&DataKey::NextAttestationId, &id);
+}
+
+/// Reads an attestation and extends its TTL if present.
+pub(crate) fn attestation(env: &Env, id: u64) -> Option<Attestation> {
+    let key = DataKey::Attestation(id);
+    let attestation = env.storage().persistent().get(&key);
+    if attestation.is_some() {
+        bump_persistent(env, &key);
+    }
+    attestation
+}
+
+/// Writes an attestation and extends its TTL.
+pub(crate) fn set_attestation(env: &Env, id: u64, attestation: &Attestation) {
+    let key = DataKey::Attestation(id);
+    env.storage().persistent().set(&key, attestation);
+    bump_persistent(env, &key);
+}
+
+/// Attestation IDs on `(target, milestone_id)` in submission order, empty if none. Extends
+/// the list's TTL if present.
+pub(crate) fn milestone_attestations(env: &Env, target: &Address, milestone_id: u32) -> Vec<u64> {
+    let key = DataKey::MilestoneAttestations(target.clone(), milestone_id);
+    match env.storage().persistent().get(&key) {
+        Some(ids) => {
+            bump_persistent(env, &key);
+            ids
+        }
+        None => Vec::new(env),
+    }
+}
+
+/// Appends `id` to the attestations on `(target, milestone_id)` and extends the list's TTL.
+pub(crate) fn push_milestone_attestation(env: &Env, target: &Address, milestone_id: u32, id: u64) {
+    let mut ids = milestone_attestations(env, target, milestone_id);
+    ids.push_back(id);
+    let key = DataKey::MilestoneAttestations(target.clone(), milestone_id);
+    env.storage().persistent().set(&key, &ids);
+    bump_persistent(env, &key);
+}
+
 /// True if `inspector` already has an attestation on `(target, milestone_id)`. Extends the
 /// TTL of every entry it reads.
 pub(crate) fn has_attested(
@@ -116,22 +169,8 @@ pub(crate) fn has_attested(
     milestone_id: u32,
     inspector: &Address,
 ) -> bool {
-    let list_key = DataKey::MilestoneAttestations(target.clone(), milestone_id);
-    let ids: Vec<u64> = match env.storage().persistent().get(&list_key) {
-        Some(ids) => ids,
-        None => return false,
-    };
-    bump_persistent(env, &list_key);
-
-    for id in ids.iter() {
-        let key = DataKey::Attestation(id);
-        let attestation: Option<Attestation> = env.storage().persistent().get(&key);
-        if let Some(attestation) = attestation {
-            bump_persistent(env, &key);
-            if attestation.inspector == *inspector {
-                return true;
-            }
-        }
-    }
-    false
+    milestone_attestations(env, target, milestone_id)
+        .iter()
+        .filter_map(|id| attestation(env, id))
+        .any(|a| a.inspector == *inspector)
 }

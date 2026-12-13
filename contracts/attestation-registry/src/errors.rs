@@ -20,4 +20,6 @@ pub enum Error {
     AssignmentExpired = 12,
     InvalidHash = 13,
     InvalidConfig = 14,
+    /// A counter would overflow. Unreachable in practice.
+    Overflow = 15,
 }

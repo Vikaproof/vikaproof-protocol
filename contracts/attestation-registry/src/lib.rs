@@ -19,7 +19,7 @@ use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
 use vikaproof_shared::interfaces::{AttestationTargetClient, ProjectIndexClient};
 use vikaproof_shared::ttl::bump_instance;
 
-use events::{Assigned, Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
+use events::{Assigned, Attested, Initialized, InspectorRegistered, InspectorStatus, OperatorSet};
 use storage::DataKey;
 
 pub use errors::Error;
@@ -205,7 +205,9 @@ impl AttestationRegistry {
 
     /// Records an attestation, marks the assignment used and calls the target's
     /// `on_attestation`. Inspector auth. Returns the attestation ID.
-    /// See spec "Attestation Registry > Functions".
+    ///
+    /// All state changes happen before the call to the target; if that call fails, the
+    /// whole submission reverts. See spec "Attestation Registry > Submission rules".
     #[allow(clippy::too_many_arguments)]
     pub fn submit_attestation(
         env: Env,
@@ -217,7 +219,75 @@ impl AttestationRegistry {
         geo_proof_hash: BytesN<32>,
         challenge_hash: BytesN<32>,
     ) -> Result<u64, Error> {
-        todo!()
+        bump_instance(&env);
+        let id = storage::next_attestation_id(&env)?;
+        inspector.require_auth();
+
+        let mut inspector_entry = storage::inspector(&env, &inspector)?;
+        if !inspector_entry.active {
+            return Err(Error::InspectorInactive);
+        }
+        if is_zero(&evidence_hash) || is_zero(&geo_proof_hash) || is_zero(&challenge_hash) {
+            return Err(Error::InvalidHash);
+        }
+
+        let now = env.ledger().timestamp();
+        let mut assignment = storage::assignment(&env, &target, milestone_id, &inspector)
+            .ok_or(Error::NotAssigned)?;
+        if assignment.used {
+            return Err(Error::AssignmentUsed);
+        }
+        let expires_at = assignment
+            .assigned_at
+            .saturating_add(storage::assignment_ttl(&env)?);
+        if now > expires_at {
+            return Err(Error::AssignmentExpired);
+        }
+
+        // Parties can change after assignment (e.g. set_payee or add_milestones), so the
+        // conflict check runs again here.
+        let target_client = AttestationTargetClient::new(&env, &target);
+        if target_client
+            .get_parties(&milestone_id)
+            .contains(&inspector)
+        {
+            return Err(Error::ConflictOfInterest);
+        }
+
+        let next_id = id.checked_add(1).ok_or(Error::Overflow)?;
+        storage::set_next_attestation_id(&env, next_id);
+
+        let is_recheck = assignment.is_recheck;
+        let attestation = Attestation {
+            target: target.clone(),
+            milestone_id,
+            inspector: inspector.clone(),
+            verdict,
+            evidence_hash: evidence_hash.clone(),
+            geo_proof_hash,
+            challenge_hash,
+            is_recheck,
+            timestamp: now,
+        };
+        storage::set_attestation(&env, id, &attestation);
+        storage::push_milestone_attestation(&env, &target, milestone_id, id);
+        assignment.used = true;
+        storage::set_assignment(&env, &target, milestone_id, &inspector, &assignment);
+        inspector_entry.jobs_done = inspector_entry.jobs_done.saturating_add(1);
+        storage::set_inspector(&env, &inspector, &inspector_entry);
+
+        Attested {
+            attestation_id: id,
+            target: target.clone(),
+            milestone_id,
+            inspector: inspector.clone(),
+            verdict,
+            evidence_hash,
+        }
+        .publish(&env);
+
+        target_client.on_attestation(&milestone_id, &id, &inspector, &verdict, &is_recheck);
+        Ok(id)
     }
 
     /// Rotates the operator key. Governance auth. Setting the current operator again is
