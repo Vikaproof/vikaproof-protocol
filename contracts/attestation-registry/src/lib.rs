@@ -2,8 +2,6 @@
 //! target (a Project Escrow or the Site Registry). One instance serves every project.
 //! See spec "Attestation Registry".
 #![no_std]
-// Function bodies are stubs until each feature lands; remove once all are implemented.
-#![allow(unused_variables)]
 
 pub mod errors;
 pub mod events;
@@ -322,14 +320,18 @@ impl AttestationRegistry {
         storage::inspector(&env, &addr)
     }
 
+    /// Extends the attestation entry's TTL if present.
     /// See spec "Attestation Registry > Functions".
     pub fn get_attestation(env: Env, id: u64) -> Option<Attestation> {
-        todo!()
+        bump_instance(&env);
+        storage::attestation(&env, id)
     }
 
-    /// See spec "Attestation Registry > Functions".
+    /// Attestation IDs in submission order, empty if none. Extends the list entry's TTL if
+    /// present. See spec "Attestation Registry > Functions".
     pub fn get_milestone_attestations(env: Env, target: Address, milestone_id: u32) -> Vec<u64> {
-        todo!()
+        bump_instance(&env);
+        storage::milestone_attestations(&env, &target, milestone_id)
     }
 
     /// See spec "Shared conventions".
