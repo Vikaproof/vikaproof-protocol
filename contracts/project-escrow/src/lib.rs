@@ -11,6 +11,8 @@ pub mod storage;
 pub mod types;
 
 #[cfg(test)]
+mod mocks;
+#[cfg(test)]
 mod test;
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
