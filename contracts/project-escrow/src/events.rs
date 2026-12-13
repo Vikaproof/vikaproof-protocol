@@ -1,7 +1,7 @@
 //! Event names. Topics are `(CONTRACT_TAG, <name>)`.
 //! See spec "Project Escrow > Events" and `vikaproof_shared::events`.
 
-use soroban_sdk::contractevent;
+use soroban_sdk::{contractevent, Address};
 
 pub use vikaproof_shared::events::TAG_ESCROW as CONTRACT_TAG;
 
@@ -24,18 +24,41 @@ pub const RELEASED: &str = "released";
 pub const REFUNDED: &str = "refunded";
 /// Data: id, payee, effective_at
 pub const PAYEE_PROPOSED: &str = "payee_proposed";
-/// Data: id, payee
 pub const PAYEE_CHANGED: &str = "payee_changed";
 /// Data: id, payee
 pub const PAYEE_CANCELLED: &str = "payee_cancelled";
-/// Data: by
 pub const PAUSED: &str = "paused";
-/// Data: by
 pub const UNPAUSED: &str = "unpaused";
+pub const MILESTONE_CANCELLED: &str = "milestone_cancelled";
 
 #[contractevent(topics = ["escrow", "milestones_added"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MilestonesAdded {
     pub first_id: u32,
     pub count: u32,
+}
+
+#[contractevent(topics = ["escrow", "milestone_cancelled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestoneCancelled {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["escrow", "payee_changed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayeeChanged {
+    pub id: u32,
+    pub payee: Address,
+}
+
+#[contractevent(topics = ["escrow", "paused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Paused {
+    pub by: Address,
+}
+
+#[contractevent(topics = ["escrow", "unpaused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unpaused {
+    pub by: Address,
 }

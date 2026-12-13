@@ -16,7 +16,7 @@ mod test;
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
 use vikaproof_shared::ttl::bump_instance;
 
-use events::MilestonesAdded;
+use events::{MilestoneCancelled, MilestonesAdded, PayeeChanged};
 
 pub use errors::Error;
 pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
@@ -68,18 +68,40 @@ impl ProjectEscrow {
 
     /// Draft -> Cancelled. Owner auth. See spec "Project Escrow > Functions".
     pub fn cancel_milestone(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::Draft {
+            return Err(Error::WrongState);
+        }
+        milestone.state = State::Cancelled;
+        storage::set_milestone(&env, id, &milestone);
+
+        MilestoneCancelled { id }.publish(&env);
+        Ok(())
     }
 
-    /// Replaces payee and payout reference at once while in Draft. Owner auth.
-    /// See spec "Project Escrow > Functions".
+    /// Replaces payee and payout reference at once while in Draft. Owner auth. The payee
+    /// can't be the escrow itself. See spec "Project Escrow > Functions".
     pub fn set_payee(
         env: Env,
         id: u32,
         payee: Address,
         payout_ref: BytesN<32>,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::Draft {
+            return Err(Error::WrongState);
+        }
+        validate_payee(&env, &payee)?;
+        milestone.input.payee = payee.clone();
+        milestone.input.payout_ref = payout_ref;
+        storage::set_milestone(&env, id, &milestone);
+
+        PayeeChanged { id, payee }.publish(&env);
+        Ok(())
     }
 
     /// Pulls the exact total from the owner; each milestone Draft -> Funded. Owner auth.
@@ -157,13 +179,13 @@ impl ProjectEscrow {
     /// Blocks `fund` and `release`. Governance auth.
     /// See spec "Project Escrow > Functions" and "Governance > Pause".
     pub fn pause(env: Env) -> Result<(), Error> {
-        todo!()
+        set_paused(&env, true)
     }
 
     /// Allows `fund` and `release`. Governance auth.
     /// See spec "Project Escrow > Functions" and "Governance > Pause".
     pub fn unpause(env: Env) -> Result<(), Error> {
-        todo!()
+        set_paused(&env, false)
     }
 
     /// Fails with `NotInitialized` if config is missing. See spec "Project Escrow > Functions".
@@ -197,6 +219,24 @@ impl ProjectEscrow {
     pub fn version(_env: Env) -> u32 {
         1
     }
+}
+
+/// Sets this escrow's own pause flag. Governance auth. Setting the current value again is
+/// allowed and still emits the event. Moves no tokens (I-6).
+fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
+    bump_instance(env);
+    let mut config = storage::config(env)?;
+    config.governance.require_auth();
+    config.paused = paused;
+    storage::set_config(env, &config);
+
+    let by = config.governance;
+    if paused {
+        events::Paused { by }.publish(env);
+    } else {
+        events::Unpaused { by }.publish(env);
+    }
+    Ok(())
 }
 
 /// Rejects a non-positive amount (`InvalidAmount`), a zero `required_passes` or
