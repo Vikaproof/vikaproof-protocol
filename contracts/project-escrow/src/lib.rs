@@ -363,7 +363,11 @@ impl ProjectEscrow {
         let payee_consented = if milestone.state == State::Funded {
             false
         } else if needs_payee_consent(milestone.state) {
-            milestone.input.payee.require_auth();
+            // A second `require_auth` for the same address would need a second
+            // signature, so an owner who is also the payee signs once.
+            if milestone.input.payee != config.owner {
+                milestone.input.payee.require_auth();
+            }
             true
         } else {
             return Err(Error::WrongState);
