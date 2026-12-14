@@ -9,27 +9,12 @@ use soroban_sdk::{testutils::Address as _, vec, Address, BytesN, Env, Vec};
 
 use crate::setup::Setup;
 
-const ASSIGNMENT_TTL: u64 = 604_800;
-
 fn hash(env: &Env, byte: u8) -> BytesN<32> {
     BytesN::from_array(env, &[byte; 32])
 }
 
-/// Both registries initialised against each other, all auths mocked.
 fn setup() -> Setup<'static> {
-    let s = Setup::new();
-    s.env.mock_all_auths();
-    let governance = Address::generate(&s.env);
-    let operator = Address::generate(&s.env);
-    s.registry.init(
-        &governance,
-        &operator,
-        &s.factory.address,
-        &s.sites.address,
-        &ASSIGNMENT_TTL,
-    );
-    s.sites.init(&governance, &operator, &s.registry.address);
-    s
+    Setup::new()
 }
 
 fn inspector(s: &Setup) -> Address {
