@@ -3,6 +3,8 @@
 #![no_std]
 
 #[cfg(test)]
+mod cost;
+#[cfg(test)]
 mod setup;
 
 #[cfg(test)]
