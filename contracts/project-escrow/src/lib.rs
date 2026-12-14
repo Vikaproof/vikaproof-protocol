@@ -20,7 +20,10 @@ use vikaproof_shared::interfaces::ProjectIndexClient;
 use vikaproof_shared::limits::{MAX_CHALLENGE_WINDOW, MAX_MILESTONES, MAX_REQUIRED_PASSES};
 use vikaproof_shared::ttl::bump_instance;
 
-use events::{Funded, MilestoneCancelled, MilestonesAdded, PayeeChanged, Ready, Refunded};
+use events::{
+    Approved, AttestationCounted, Challenged, Funded, MilestoneCancelled, MilestonesAdded,
+    PayeeChanged, Ready, Refunded, ReviewReset, ReviewStarted,
+};
 
 pub use errors::Error;
 pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
@@ -177,7 +180,8 @@ impl ProjectEscrow {
         Ok(())
     }
 
-    /// Counts a verdict. Attestation Registry only. Implements `AttestationTarget`.
+    /// Counts a verdict in Ready, InReview or Challenged. Attestation Registry only.
+    /// Implements `AttestationTarget`.
     /// See spec "Project Escrow > Attestation rules in on_attestation".
     pub fn on_attestation(
         env: Env,
@@ -187,18 +191,96 @@ impl ProjectEscrow {
         verdict: Verdict,
         is_recheck: bool,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.registry.require_auth();
+        let id = milestone_id;
+        let mut milestone = storage::milestone(&env, id)?;
+        let now = env.ledger().timestamp();
+
+        let mut outcome = Outcome::Recorded;
+        match (milestone.state, verdict, is_recheck) {
+            (State::Ready, Verdict::Pass, _) => {
+                add_pass(&mut milestone, &inspector)?;
+                if milestone.passed_by.len() >= milestone.input.required_passes {
+                    milestone.state = State::InReview;
+                    milestone.review_started_at = now;
+                    outcome = Outcome::ReviewStarted;
+                }
+            }
+            (State::Ready, Verdict::Fail, _) => milestone.passed_by = Vec::new(&env),
+            (State::Ready, Verdict::Partial, _) => {}
+            (State::Challenged, Verdict::Pass, true) => {
+                add_pass(&mut milestone, &inspector)?;
+                milestone.state = State::Approved;
+                outcome = Outcome::Approved;
+            }
+            (State::InReview | State::Challenged, Verdict::Partial | Verdict::Fail, true) => {
+                milestone.state = State::Ready;
+                milestone.passed_by = Vec::new(&env);
+                milestone.review_started_at = 0;
+                milestone.ready_at = now;
+                outcome = Outcome::ReviewReset;
+            }
+            // A re-check Pass in InReview, or a late first inspection in InReview or
+            // Challenged: recorded by the registry and the event, nothing else.
+            (State::InReview | State::Challenged, _, _) => {}
+            _ => return Err(Error::WrongState),
+        }
+        storage::set_milestone(&env, id, &milestone);
+
+        AttestationCounted {
+            id,
+            attestation_id,
+            verdict,
+            passes: milestone.passed_by.len(),
+        }
+        .publish(&env);
+        match outcome {
+            Outcome::Recorded => {}
+            Outcome::ReviewStarted => ReviewStarted {
+                id,
+                window_ends_at: window_ends_at(&milestone),
+            }
+            .publish(&env),
+            Outcome::Approved => Approved { id, early: false }.publish(&env),
+            Outcome::ReviewReset => ReviewReset { id, attestation_id }.publish(&env),
+        }
+        Ok(())
     }
 
-    /// InReview -> Approved. Owner auth. See spec "Project Escrow > Functions".
+    /// InReview -> Approved, before or after the window closes. Owner auth.
+    /// See spec "Project Escrow > Functions".
     pub fn approve_early(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::InReview {
+            return Err(Error::WrongState);
+        }
+        milestone.state = State::Approved;
+        storage::set_milestone(&env, id, &milestone);
+
+        Approved { id, early: true }.publish(&env);
+        Ok(())
     }
 
-    /// InReview -> Challenged, before the window closes. Owner auth.
+    /// InReview -> Challenged while `now < window_ends_at`. Owner auth.
     /// See spec "Project Escrow > Functions".
     pub fn challenge(env: Env, id: u32, reason_hash: BytesN<32>) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::InReview {
+            return Err(Error::WrongState);
+        }
+        if env.ledger().timestamp() >= window_ends_at(&milestone) {
+            return Err(Error::WindowClosed);
+        }
+        milestone.state = State::Challenged;
+        storage::set_milestone(&env, id, &milestone);
+
+        Challenged { id, reason_hash }.publish(&env);
+        Ok(())
     }
 
     /// Transfers the amount to the current payee. Anyone. Fails with `Paused` if this
@@ -317,6 +399,14 @@ impl ProjectEscrow {
     }
 }
 
+/// What a counted attestation did to the milestone, for the follow-up event.
+enum Outcome {
+    Recorded,
+    ReviewStarted,
+    Approved,
+    ReviewReset,
+}
+
 /// The only place that decides whether a milestone can be refunded: Funded always, Ready
 /// only once `ready_timeout` has passed since `ready_at` (else `DelayNotElapsed`), so a
 /// contractor who has finished the work gets time for the inspection.
@@ -333,6 +423,23 @@ fn check_refundable(env: &Env, config: &Config, milestone: &Milestone) -> Result
         }
         _ => Err(Error::WrongState),
     }
+}
+
+/// Adds a passing inspector, rejecting one who has already passed this milestone.
+fn add_pass(milestone: &mut Milestone, inspector: &Address) -> Result<(), Error> {
+    if milestone.passed_by.contains(inspector) {
+        return Err(Error::DuplicateInspector);
+    }
+    milestone.passed_by.push_back(inspector.clone());
+    Ok(())
+}
+
+/// End of the challenge window. Can't saturate while `challenge_window` is capped at
+/// `MAX_CHALLENGE_WINDOW`.
+fn window_ends_at(milestone: &Milestone) -> u64 {
+    milestone
+        .review_started_at
+        .saturating_add(milestone.input.challenge_window)
 }
 
 fn push_unique(list: &mut Vec<Address>, addr: Address) {
