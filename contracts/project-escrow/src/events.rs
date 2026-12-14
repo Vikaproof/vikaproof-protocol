@@ -124,3 +124,12 @@ pub struct Challenged {
     pub id: u32,
     pub reason_hash: BytesN<32>,
 }
+
+#[contractevent(topics = ["escrow", "released"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Released {
+    pub id: u32,
+    pub payee: Address,
+    pub amount: i128,
+    pub payout_ref: BytesN<32>,
+}

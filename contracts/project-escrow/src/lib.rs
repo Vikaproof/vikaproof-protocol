@@ -22,7 +22,7 @@ use vikaproof_shared::ttl::bump_instance;
 
 use events::{
     Approved, AttestationCounted, Challenged, Funded, MilestoneCancelled, MilestonesAdded,
-    PayeeChanged, Ready, Refunded, ReviewReset, ReviewStarted,
+    PayeeChanged, Ready, Refunded, Released, ReviewReset, ReviewStarted,
 };
 
 pub use errors::Error;
@@ -283,10 +283,45 @@ impl ProjectEscrow {
         Ok(())
     }
 
-    /// Transfers the amount to the current payee. Anyone. Fails with `Paused` if this
-    /// escrow or the Factory is paused. See spec "Project Escrow > Functions".
+    /// Transfers the recorded amount to the current payee, from Approved, or from InReview
+    /// once `now >= window_ends_at`. Anyone. Fails with `Paused` if this escrow or the
+    /// Factory is paused, and with `TransferFailed` (changing nothing) if the payee can't
+    /// receive the token. See spec "Project Escrow > Functions".
     pub fn release(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        // A read-only precondition on the trusted Factory, not an interaction.
+        if config.paused || ProjectIndexClient::new(&env, &config.factory).is_paused() {
+            return Err(Error::Paused);
+        }
+        let mut milestone = storage::milestone(&env, id)?;
+        match milestone.state {
+            State::Approved => {}
+            State::InReview => {
+                if env.ledger().timestamp() < window_ends_at(&milestone) {
+                    return Err(Error::WindowOpen);
+                }
+            }
+            _ => return Err(Error::WrongState),
+        }
+        milestone.state = State::Released;
+        storage::set_milestone(&env, id, &milestone);
+
+        let input = milestone.input;
+        Released {
+            id,
+            payee: input.payee.clone(),
+            amount: input.amount,
+            payout_ref: input.payout_ref,
+        }
+        .publish(&env);
+        transfer(
+            &env,
+            &config.token,
+            &env.current_contract_address(),
+            &input.payee,
+            input.amount,
+        )
     }
 
     /// Transfers amounts back to the owner from Funded, or from Ready once `ready_timeout`
