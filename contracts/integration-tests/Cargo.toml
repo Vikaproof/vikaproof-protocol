@@ -18,3 +18,5 @@ attestation-registry = { path = "../attestation-registry" }
 project-escrow = { path = "../project-escrow" }
 project-factory = { path = "../project-factory" }
 site-registry = { path = "../site-registry" }
+serde_json = { workspace = true }
+stellar-xdr = { workspace = true }

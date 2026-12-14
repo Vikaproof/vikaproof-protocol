@@ -4,7 +4,7 @@ use attestation_registry::{AttestationRegistry, AttestationRegistryClient, Tier,
 use project_factory::{ProjectFactory, ProjectFactoryClient};
 use site_registry::{Grade, SiteRegistry, SiteRegistryClient};
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
+    testutils::{Address as _, Ledger as _, StellarAssetIssuer},
     token::{StellarAssetClient, TokenClient},
     vec, Address, BytesN, Env,
 };
@@ -37,6 +37,8 @@ pub struct Setup<'a> {
     pub factory: ProjectFactoryClient<'a>,
     pub sites: SiteRegistryClient<'a>,
     pub token: TokenClient<'a>,
+    /// The token's issuer, to block and unblock holders.
+    pub issuer: StellarAssetIssuer,
     pub governance: Address,
 }
 
@@ -75,6 +77,7 @@ impl Setup<'_> {
 
         Setup {
             token: TokenClient::new(&env, &sac.address()),
+            issuer: sac.issuer(),
             env,
             registry,
             factory,
