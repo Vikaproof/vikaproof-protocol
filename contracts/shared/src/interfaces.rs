@@ -25,8 +25,8 @@ pub trait AttestationTarget {
     );
 
     /// Addresses that may not inspect `milestone_id`. The escrow returns the owner, all
-    /// payees and all ready signers; the Site Registry returns the owner of the site at
-    /// that index.
+    /// payees and all ready signers; the Site Registry returns the owner and builders of
+    /// the site at that index.
     fn get_parties(env: Env, milestone_id: u32) -> Vec<Address>;
 }
 
@@ -37,10 +37,14 @@ pub trait ProjectIndex {
     fn is_paused(env: Env) -> bool;
 }
 
-/// Read access to site grades. Implemented by the Site Registry, called by the Factory.
+/// Read access to sites. Implemented by the Site Registry, called by the Factory.
 #[contractclient(name = "SiteReaderClient")]
 pub trait SiteReader {
+    /// The site's grade, or `None` if there is no such site.
     fn get_grade(env: Env, site_id: BytesN<32>) -> Option<Grade>;
+
+    /// True if `who` is the site's owner or one of its builders; false for an unknown site.
+    fn can_build(env: Env, site_id: BytesN<32>, who: Address) -> bool;
 }
 
 /// Escrow initialisation. Implemented by the Project Escrow, called by the Factory.
