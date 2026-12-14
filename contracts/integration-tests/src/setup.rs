@@ -9,7 +9,6 @@ use soroban_sdk::Env;
 /// The escrow is registered directly for now; once `create_project` is implemented it
 /// should be deployed through the Factory from an uploaded Wasm hash.
 pub struct Setup<'a> {
-    #[expect(dead_code, reason = "read by feature tests as they land")]
     pub env: Env,
     pub registry: AttestationRegistryClient<'a>,
     pub escrow: ProjectEscrowClient<'a>,

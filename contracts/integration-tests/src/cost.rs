@@ -4,12 +4,17 @@
 //! change). Measures the real Attestation Registry and
 //! Project Escrow, loaded from their release Wasm, so VM and Wasm costs are included.
 //!
+//! Also measures a site check on a site holding `MAX_BUILDERS` builders and
+//! `MAX_SITE_ATTESTATIONS - 1` attestations, so the Site Registry's `get_parties` and
+//! `on_attestation` read the largest `Site` entry they can.
+//!
 //! Run with `just cost` (builds the Wasm first). Fails if any resource is above half of
 //! the mainnet per-transaction limit.
 extern crate std;
 
 use attestation_registry::{AttestationRegistryClient, Tier, Verdict};
 use project_escrow::{Config, Kind, MilestoneInput, ProjectEscrowClient};
+use site_registry::SiteRegistryClient;
 use soroban_sdk::{
     contract, contractimpl,
     testutils::{
@@ -22,7 +27,7 @@ use soroban_sdk::{
     Address, BytesN, Env, Vec,
 };
 use vikaproof_shared::interfaces::{EscrowInitClient, ProjectIndex};
-use vikaproof_shared::limits::MAX_MILESTONES;
+use vikaproof_shared::limits::{MAX_BUILDERS, MAX_MILESTONES, MAX_SITE_ATTESTATIONS};
 use vikaproof_shared::ttl::DAY_IN_LEDGERS;
 
 const WASM_DIR: &str = concat!(
@@ -232,6 +237,103 @@ fn measure(pending: bool) {
     );
 
     escrow.get_parties(&0);
+    report(
+        "get_parties alone",
+        &env.cost_estimate().resources(),
+        &limits,
+    );
+
+    assert!(
+        worst_assign < 50.0,
+        "assign uses {worst_assign:.1}% of a limit"
+    );
+    assert!(
+        worst_submit < 50.0,
+        "submit_attestation uses {worst_submit:.1}% of a limit"
+    );
+}
+
+#[test]
+#[ignore = "needs the release Wasm; run with `just cost`"]
+fn site_check_on_the_largest_site_stays_under_half_of_mainnet_limits() {
+    std::println!(
+        "\n=== site with {MAX_BUILDERS} builders and {} attestations ===",
+        MAX_SITE_ATTESTATIONS - 1
+    );
+    let env = Env::default();
+    env.mock_all_auths();
+    let limits = InvocationResourceLimits::mainnet();
+
+    let registry_id = env.register(wasm("attestation_registry").as_slice(), ());
+    let sites_id = env.register(wasm("site_registry").as_slice(), ());
+    let registry = AttestationRegistryClient::new(&env, &registry_id);
+    let sites = SiteRegistryClient::new(&env, &sites_id);
+    let governance = Address::generate(&env);
+    let operator = Address::generate(&env);
+    registry.init(
+        &governance,
+        &operator,
+        &Address::generate(&env),
+        &sites_id,
+        &604_800,
+    );
+    sites.init(&governance, &operator, &registry_id);
+
+    let hash = BytesN::from_array(&env, &[2; 32]);
+    let site_id = sites.register_site(&Address::generate(&env), &hash, &hash);
+    for _ in 0..MAX_BUILDERS {
+        sites.add_builder(&site_id, &Address::generate(&env));
+    }
+    let new_inspector = || {
+        let inspector = Address::generate(&env);
+        registry.register_inspector(&inspector, &Tier::FieldAgent, &hash);
+        inspector
+    };
+    for _ in 0..MAX_SITE_ATTESTATIONS - 1 {
+        let inspector = new_inspector();
+        registry.assign(&sites_id, &0, &inspector, &false);
+        registry.submit_attestation(
+            &inspector,
+            &sites_id,
+            &0,
+            &Verdict::Pass,
+            &hash,
+            &hash,
+            &hash,
+        );
+    }
+    assert_eq!(
+        sites.get_site(&site_id).attestations.len(),
+        MAX_SITE_ATTESTATIONS - 1
+    );
+    assert_eq!(sites.get_parties(&0).len(), MAX_BUILDERS + 1);
+
+    let inspector = new_inspector();
+    registry.assign(&sites_id, &0, &inspector, &false);
+    let worst_assign = report("assign", &env.cost_estimate().resources(), &limits);
+
+    env.ledger()
+        .with_mut(|l| l.sequence_number += 91 * DAY_IN_LEDGERS);
+    registry.submit_attestation(
+        &inspector,
+        &sites_id,
+        &0,
+        &Verdict::Pass,
+        &hash,
+        &hash,
+        &hash,
+    );
+    let worst_submit = report(
+        "submit_attestation, the 32nd (every entry due for TTL extension)",
+        &env.cost_estimate().resources(),
+        &limits,
+    );
+    assert_eq!(
+        sites.get_site(&site_id).attestations.len(),
+        MAX_SITE_ATTESTATIONS
+    );
+
+    sites.get_parties(&0);
     report(
         "get_parties alone",
         &env.cost_estimate().resources(),
