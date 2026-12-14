@@ -11,6 +11,13 @@
 //!
 //! `just test` runs `DEFAULT_CASES` cases; `just fuzz` runs more (`PROPTEST_CASES`).
 //! Failures are saved under `proptest-regressions/` and re-run first on every run.
+//!
+//! Regression seeds: a seed replays a sequence only for the generator that produced it.
+//! Whenever the generator changes (the `Action` enum, its strategies or weights, `Case`,
+//! or how actions are mapped to calls), first turn every seed in
+//! `proptest-regressions/invariants.txt` into a deterministic hand-written test in
+//! `test.rs` that runs the same minimal sequence, so the bug it found stays covered, and
+//! only then clear the file.
 extern crate std;
 
 use core::sync::atomic::{AtomicUsize, Ordering};
