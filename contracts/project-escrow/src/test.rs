@@ -350,6 +350,7 @@ fn init_through_factory_stores_config_and_draft_schedule() {
                 state: State::Draft,
                 passed_by: soroban_sdk::Vec::new(&s.env),
                 review_started_at: 0,
+                ready_at: 0,
             }
         );
     }
@@ -1068,6 +1069,8 @@ fn refund_from_ready_succeeds() {
     let s = Setup::initialized();
     s.fund(&[0, 1]);
     s.seed_state(1, State::Ready);
+    // Seeded with `ready_at = 0`; the Ready timeout has to pass first.
+    s.env.ledger().set_timestamp(READY_TIMEOUT);
     s.refund(&[1]);
     assert_eq!(s.state(1), State::Refunded);
     assert_eq!(s.balance(&s.owner), OWNER_BALANCE - A0);

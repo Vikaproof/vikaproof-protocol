@@ -40,6 +40,13 @@ pub(crate) fn set_milestone_count(env: &Env, count: u32) {
         .set(&DataKey::MilestoneCount, &count);
 }
 
+pub(crate) fn milestone_count(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&DataKey::MilestoneCount)
+        .unwrap_or(0)
+}
+
 /// Reads a milestone and extends its TTL.
 pub(crate) fn milestone(env: &Env, id: u32) -> Result<Milestone, Error> {
     let key = DataKey::Milestone(id);

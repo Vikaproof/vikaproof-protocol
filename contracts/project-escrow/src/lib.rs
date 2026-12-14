@@ -20,7 +20,7 @@ use vikaproof_shared::interfaces::ProjectIndexClient;
 use vikaproof_shared::limits::{MAX_CHALLENGE_WINDOW, MAX_MILESTONES, MAX_REQUIRED_PASSES};
 use vikaproof_shared::ttl::bump_instance;
 
-use events::{Funded, MilestoneCancelled, MilestonesAdded, PayeeChanged, Refunded};
+use events::{Funded, MilestoneCancelled, MilestonesAdded, PayeeChanged, Ready, Refunded};
 
 pub use errors::Error;
 pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
@@ -62,6 +62,7 @@ impl ProjectEscrow {
                 state: State::Draft,
                 passed_by: Vec::new(&env),
                 review_started_at: 0,
+                ready_at: 0,
             };
             storage::set_milestone(&env, count, &milestone);
             count = count.checked_add(1).ok_or(Error::Overflow)?;
@@ -157,10 +158,23 @@ impl ProjectEscrow {
         )
     }
 
-    /// Funded -> Ready. Milestone's ready signer auth.
+    /// Funded -> Ready, recording `ready_at`. Milestone's ready signer auth.
     /// See spec "Project Escrow > Functions".
     pub fn mark_ready(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?;
+        let mut milestone = storage::milestone(&env, id)?;
+        let ready_signer = milestone.input.ready_signer.clone();
+        ready_signer.require_auth();
+        if milestone.state != State::Funded {
+            return Err(Error::WrongState);
+        }
+        milestone.state = State::Ready;
+        milestone.ready_at = env.ledger().timestamp();
+        storage::set_milestone(&env, id, &milestone);
+
+        Ready { id, ready_signer }.publish(&env);
+        Ok(())
     }
 
     /// Counts a verdict. Attestation Registry only. Implements `AttestationTarget`.
@@ -193,8 +207,8 @@ impl ProjectEscrow {
         todo!()
     }
 
-    /// Transfers amounts back to the owner from Funded or Ready. Owner auth. Works while
-    /// paused. A repeated id fails with `WrongState`, and any error reverts the whole call.
+    /// Transfers amounts back to the owner from Funded, or from Ready once `ready_timeout`
+    /// has passed since `ready_at`. Owner auth. Works while paused. A repeated id fails with `WrongState`, and any error reverts the whole call.
     /// See spec "Project Escrow > Functions".
     pub fn refund(env: Env, ids: Vec<u32>) -> Result<(), Error> {
         bump_instance(&env);
@@ -208,9 +222,7 @@ impl ProjectEscrow {
         let mut total: i128 = 0;
         for id in ids.iter() {
             let mut milestone = storage::milestone(&env, id)?;
-            if !is_refundable(milestone.state) {
-                return Err(Error::WrongState);
-            }
+            check_refundable(&env, &config, &milestone)?;
             total = total
                 .checked_add(milestone.input.amount)
                 .ok_or(Error::Overflow)?;
@@ -287,7 +299,16 @@ impl ProjectEscrow {
     /// conflict check). Fails with `NotInitialized` if config is missing. Implements
     /// `AttestationTarget`. See spec "Project Escrow > Functions".
     pub fn get_parties(env: Env, milestone_id: u32) -> Result<Vec<Address>, Error> {
-        todo!()
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        let mut parties = Vec::new(&env);
+        push_unique(&mut parties, config.owner);
+        for id in 0..storage::milestone_count(&env) {
+            let input = storage::milestone(&env, id)?.input;
+            push_unique(&mut parties, input.payee);
+            push_unique(&mut parties, input.ready_signer);
+        }
+        Ok(parties)
     }
 
     /// See spec "Shared conventions".
@@ -296,9 +317,28 @@ impl ProjectEscrow {
     }
 }
 
-/// States a milestone can be refunded from. See spec "Project Escrow > Functions".
-fn is_refundable(state: State) -> bool {
-    matches!(state, State::Funded | State::Ready)
+/// The only place that decides whether a milestone can be refunded: Funded always, Ready
+/// only once `ready_timeout` has passed since `ready_at` (else `DelayNotElapsed`), so a
+/// contractor who has finished the work gets time for the inspection.
+/// See spec "Project Escrow > Ready timeout".
+fn check_refundable(env: &Env, config: &Config, milestone: &Milestone) -> Result<(), Error> {
+    match milestone.state {
+        State::Funded => Ok(()),
+        State::Ready => {
+            let refundable_at = milestone.ready_at.saturating_add(config.ready_timeout);
+            if env.ledger().timestamp() < refundable_at {
+                return Err(Error::DelayNotElapsed);
+            }
+            Ok(())
+        }
+        _ => Err(Error::WrongState),
+    }
+}
+
+fn push_unique(list: &mut Vec<Address>, addr: Address) {
+    if !list.contains(&addr) {
+        list.push_back(addr);
+    }
 }
 
 /// Moves `amount` of `token` and maps any failure to `TransferFailed`, so a token's own

@@ -74,3 +74,10 @@ pub struct Refunded {
     pub ids: Vec<u32>,
     pub total: i128,
 }
+
+#[contractevent(topics = ["escrow", "ready"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Ready {
+    pub id: u32,
+    pub ready_signer: Address,
+}

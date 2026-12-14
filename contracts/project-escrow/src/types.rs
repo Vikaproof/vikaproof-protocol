@@ -12,6 +12,8 @@ pub struct Milestone {
     /// Distinct inspectors who passed it.
     pub passed_by: Vec<Address>,
     pub review_started_at: u64,
+    /// When it last became Ready (0 until then). Starts the Ready refund timeout.
+    pub ready_at: u64,
 }
 
 #[contracttype]
