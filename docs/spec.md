@@ -37,10 +37,10 @@ Six actors touch the protocol, and none of the platform-side actors can move fun
 
 | Actor | Address type | Can | Cannot |
 | --- | --- | --- | --- |
-| Owner | Smart wallet (C-address) controlled by the owner's passkeys | Create a project, fund milestones, approve early, challenge, refund unreleased milestones, propose payee changes (with the payee's co-signature once the milestone is Ready), cancel them, add milestones, order a re-check | Release without the required passes. Refund a milestone in review or approved, or a Ready milestone before the Ready timeout |
+| Owner | Smart wallet (C-address) controlled by the owner's passkeys | Register a site, update its documents and choose who else may build on it. Create a project on a site they own or are a builder on, fund milestones, approve early, challenge, refund unreleased milestones, propose payee changes (with the payee's co-signature once the milestone is Ready), cancel them, add milestones, order a re-check | Release without the required passes. Refund a milestone in review or approved, or a Ready milestone before the Ready timeout |
 | Payee | Licensed payout partner's Stellar address, with a payout reference per milestone | Receive releases. Mark a milestone ready (through a signer the owner names at creation). Co-sign, or cancel, a payee change once the milestone is Ready | Change amounts or destinations |
-| Inspector | Inspector's passkey smart wallet | Submit an attestation for a milestone assigned to them | Attest without an assignment. Attest on a project where they are owner, payee or ready-signer. Attest twice for one milestone |
-| Operator | Platform backend key (multisig recommended) | Register and suspend inspectors, assign inspectors, order re-checks, register sites, record site grades | Transfer tokens. Change payees, amounts or states except through the functions listed |
+| Inspector | Inspector's passkey smart wallet | Submit an attestation for a milestone assigned to them | Attest without an assignment. Attest on a project where they are owner, payee or ready-signer, or on a site where they are its owner or a builder. Attest twice for one milestone |
+| Operator | Platform backend key (multisig recommended) | Register and suspend inspectors, assign inspectors, order re-checks, record site grades | Transfer tokens. Change payees, amounts or states except through the functions listed |
 | Governance | Multisig of team and outside signers | Pause and unpause releases, rotate the operator, propose and execute timelocked upgrades | Transfer tokens. Bypass the upgrade timelock |
 | Anyone | Any address | Call `release` and `execute_payee` once conditions are met, read all state, extend TTLs | Anything else |
 
@@ -65,7 +65,7 @@ All contracts follow the same rules for tokens, time, IDs, hashes, authorization
 | Errors | One `#[contracterror]` enum per contract, `u32` codes, never reused |
 | Events | Topics `(contract_tag, event_name)`, data is a typed struct, defined with `#[contractevent(topics = ["<tag>", "<name>"])]`. Tags: `"registry"`, `"escrow"`, `"factory"`, `"sites"`. Every state change emits one event |
 | Version | Every contract exposes `version() -> u32` |
-| Shared crate | Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types` and are re-exported by each contract. Contract-only types stay in their contract. Schedule and delay limits (`MAX_CHALLENGE_WINDOW`, `MAX_REQUIRED_PASSES`, `MAX_MILESTONES`, `MAX_DELAY`) live in `vikaproof-shared::limits` |
+| Shared crate | Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types` and are re-exported by each contract. Contract-only types stay in their contract. Schedule, delay and site list limits (`MAX_CHALLENGE_WINDOW`, `MAX_REQUIRED_PASSES`, `MAX_MILESTONES`, `MAX_DELAY`, `MAX_SITE_ATTESTATIONS`, `MAX_BUILDERS`) live in `vikaproof-shared::limits` |
 
 **Cross-contract interfaces**
 
@@ -75,7 +75,7 @@ Contracts never depend on each other's crates. They call each other through clie
 | --- | --- | --- | --- |
 | `AttestationTarget` | `on_attestation(milestone_id: u32, attestation_id: u64, inspector: Address, verdict: Verdict, is_recheck: bool)`, `get_parties(milestone_id: u32) -> Vec<Address>` | Project Escrow, Site Registry | Attestation Registry |
 | `ProjectIndex` | `is_project(escrow: Address) -> bool`, `is_paused() -> bool` | Project Factory | Attestation Registry, Project Escrow |
-| `SiteReader` | `get_grade(site_id: BytesN<32>) -> Option<Grade>` | Site Registry | Project Factory |
+| `SiteReader` | `get_grade(site_id: BytesN<32>) -> Option<Grade>`, `can_build(site_id: BytesN<32>, who: Address) -> bool` | Site Registry | Project Factory |
 | `EscrowInit` | `init(config: Config, milestones: Vec<MilestoneInput>)` | Project Escrow | Project Factory |
 
 **Storage and TTL**
@@ -338,6 +338,8 @@ Every `MilestoneInput`, in `init` and later in `add_milestones`, must have `amou
 | `MAX_REQUIRED_PASSES` | 5 |
 | `MAX_MILESTONES` | 64 per project |
 | `MAX_DELAY` | 2\_592\_000 seconds (30 days), the largest `payee_delay` or `ready_timeout` |
+| `MAX_SITE_ATTESTATIONS` | 32 recorded attestations per site (Site Registry) |
+| `MAX_BUILDERS` | 5 builders per site (Site Registry) |
 
 The window ends at `window_ends_at = review_started_at + challenge_window`, computed with saturating addition. Saturation is unreachable while the window is capped at 30 days.
 
@@ -465,7 +467,7 @@ pub enum DataKey {
 | Function | Auth | Effect |
 | --- | --- | --- |
 | `init(governance, registry, site_registry, escrow_wasm_hash, payee_delay, ready_timeout)` | Governance, once | Stores config. `payee_delay` or `ready_timeout` of 0 or above 30 days (`MAX_DELAY`) fails with `InvalidConfig` |
-| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused, `TokenNotAllowed` when `token` is not on the allowlist, and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself, `payee_delay` copied from `PayeeDelay` and `ready_timeout` from `ReadyTimeout`), records it. Returns the escrow address |
+| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused, `TokenNotAllowed` when `token` is not on the allowlist, and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`, Pending → `SiteNotApproved` (only Approved and ApprovedWithRisk are accepted). Then `SiteReader::can_build(site_id, owner)` must be true (the owner is the site's owner or one of its builders), otherwise `NotAuthorisedForSite`. The grade and builders are checked only here: a later downgrade or a removed builder blocks new projects but never touches existing escrows, which don't read the site. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself, `payee_delay` copied from `PayeeDelay` and `ready_timeout` from `ReadyTimeout`), records it. Returns the escrow address |
 | `is_project(escrow) -> bool` | None | Used by the Attestation Registry to reject fake escrows |
 | `is_paused() -> bool` | None | Global pause flag, checked by every escrow in `fund` and `release` |
 | `list_projects(owner) -> Vec<Address>` | None | The owner's escrows |
@@ -489,6 +491,8 @@ pub enum DataKey {
 | 7 | EmptyMilestones |
 | 8 | TokenNotAllowed |
 | 9 | InvalidConfig |
+| 10 | SiteNotApproved |
+| 11 | NotAuthorisedForSite |
 
 **Events**
 
@@ -505,7 +509,7 @@ Upgrading the Factory's escrow code never touches existing escrows. A project ke
 
 ## Site Registry
 
-The Site Registry records each verified plot and its grade, so a project cannot start on land that failed the check.
+The Site Registry records each verified plot, its grade and who may build on it, so a project cannot start on land that failed the check or on someone else's site.
 
 ```rust
 #[contracttype]
@@ -513,7 +517,7 @@ pub enum DataKey {
     Governance,               // instance: Address
     Operator,                 // instance: Address
     Registry,                 // instance: Attestation Registry address
-    NextSiteIndex,            // instance: u32
+    NextSiteIndex,            // instance: u32, starts at 0
     Site(BytesN<32>),         // persistent: Site
     SiteByIndex(u32),         // persistent: site_id
 }
@@ -522,12 +526,13 @@ pub enum DataKey {
 
 #[contracttype]
 pub struct Site {
-    pub owner: Address,
+    pub owner: Address,               // the applicant whose right to build was verified (see below)
     pub index: u32,                   // registration order; the milestone_id in attestation calls
     pub boundary_hash: BytesN<32>,    // surveyed coordinates (used for geofencing)
     pub title_docs_hash: BytesN<32>,  // title documents bundle
     pub grade: Grade,
-    pub attestations: Vec<SiteAttestation>, // lawyer, surveyor and inspector checks
+    pub attestations: Vec<SiteAttestation>, // checks recorded while Pending, at most MAX_SITE_ATTESTATIONS
+    pub builders: Vec<Address>,       // who else may create projects here, at most MAX_BUILDERS
     pub updated_at: u64,
 }
 
@@ -538,16 +543,31 @@ pub struct SiteAttestation {
 }
 ```
 
-| Function | Auth | Effect |
-| --- | --- | --- |
-| `init(governance, operator, registry)` | Governance, once | Stores config |
-| `register_site(owner, boundary_hash, title_docs_hash) -> BytesN<32>` | Owner | Creates a site in Pending with the next index (`NextSiteIndex`). Returns `site_id` (hash of owner and boundary) |
-| `record_grade(site_id, grade, attestation_ids)` | Operator | Sets the grade. Every ID passed must already be in the site's recorded `attestations`, otherwise `UnknownAttestation`. Grading `Approved` or `ApprovedWithRisk` needs at least one passed ID whose recorded verdict is `Pass`, otherwise `NoPassingAttestation`. `Rejected` needs none |
-| `update_documents(site_id, title_docs_hash)` | Owner | New documents (for example a perfected title) reset the grade to Pending |
-| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Looks up the site at index `milestone_id`. If its grade is Pending, appends `SiteAttestation { id: attestation_id, verdict }` to `attestations`. Emits `site_attested` either way, with `recorded` true only if it was appended |
-| `set_operator(new)` | Governance | Rotates the operator key |
-| `get_parties(milestone_id) -> Vec<Address>` | None | The owner of the site at index `milestone_id` (fails `SiteNotFound`) |
-| `get_site(site_id) -> Site` (fails `SiteNotFound`), `get_grade(site_id) -> Option<Grade>`, `version()` | None | Read-only. `get_grade` implements `SiteReader` for the Factory |
+**Who the owner is.** `Site.owner` is the applicant whose right to build on this land was verified by the land check. That right can come from their own title, inheritance papers (for example letters of administration), or a signed consent from the title holder, uploaded with the title documents and confirmed by the inspector. The owner isn't necessarily the legal title holder. The contract doesn't decide who owns land; disputes, including family land disputes, are resolved off-chain.
+
+**Site ID.** `site_id = sha256(owner.to_xdr() ‖ boundary_hash)`: the XDR encoding of the owner's `ScVal` address followed by the 32 bytes of the boundary hash. Clients can compute it before registering. The same boundary under another owner is a different site, so two buyers can each have the same plot checked; the registry doesn't decide between them.
+
+**Builders.** The owner can name up to `MAX_BUILDERS` other addresses that may create projects on the site, for example a relative building on family land with the owner's consent. Builders can be managed in any grade, so the owner can set them up before approval, and new documents keep them. Builders are parties to the site, so they can't inspect it.
+
+Every function except `version` extends the instance TTL and every persistent entry it reads or writes. Storage is written before the event; no function calls another contract.
+
+| Function | Auth | Order of checks | Effect |
+| --- | --- | --- | --- |
+| `init(governance, operator, registry)` | Governance, once | `AlreadyInitialized` (checked before auth), then governance auth | Stores config; `NextSiteIndex = 0`. Emits `initialized` |
+| `register_site(owner, boundary_hash, title_docs_hash) -> BytesN<32>` | Owner | `NotInitialized`, owner auth, `InvalidHash` if either hash is all zeros, `SiteExists`, `Overflow` if the next index would pass `u32::MAX` | Creates a site in Pending at index `NextSiteIndex`, with no attestations or builders, writes `SiteByIndex(index)` and increments `NextSiteIndex`. Returns `site_id`. Emits `site_registered` |
+| `update_documents(site_id, title_docs_hash)` | Site owner | `SiteNotFound`, owner auth, `InvalidHash` | New documents (for example a perfected title) reset the grade to Pending and clear `attestations`, which were made against the old documents; builders are kept. The same hash again is allowed. Emits `documents_updated`, which also signals the reset. This is how a Rejected site applies again; a new boundary is a new site |
+| `add_builder(site_id, builder)` | Site owner | `SiteNotFound`, owner auth, `InvalidBuilder` if `builder` is the owner or the Site Registry itself, `BuilderExists`, `TooManyBuilders` | Appends `builder`. Any grade. Emits `builder_added` |
+| `remove_builder(site_id, builder)` | Site owner | `SiteNotFound`, owner auth, `BuilderNotFound` | Removes `builder`, keeping the order of the rest. Blocks only new projects. Emits `builder_removed` |
+| `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only (`registry.require_auth()`) | `NotInitialized`, registry auth, `SiteNotFound` for an unknown index, then `TooManyAttestations` if the site is Pending and already holds `MAX_SITE_ATTESTATIONS` | Looks up the site at index `milestone_id`. If its grade is Pending, appends `SiteAttestation { id: attestation_id, verdict }`. Emits `site_attested` either way, with `recorded` true only if it was appended. `inspector` and `is_recheck` are ignored (the registry has checked them). A failure reverts the whole submission in the registry |
+| `record_grade(site_id, grade, attestation_ids)` | Operator | `NotInitialized`, operator auth, `InvalidGrade` for Pending, `SiteNotFound`, `UnknownAttestation` unless every ID is in the site's `attestations`, then `NoPassingAttestation` if the grade is Approved or ApprovedWithRisk and none of the IDs has verdict `Pass` | Sets the grade from any grade (so the operator can downgrade when a later problem shows up; Rejected needs no IDs). Repeated IDs and the same grade again are allowed. Emits `site_graded` |
+| `set_operator(new)` | Governance | `NotInitialized`, governance auth | Rotates the operator key. Emits `operator_set`, even if unchanged |
+| `get_parties(milestone_id) -> Vec<Address>` | None | `SiteNotFound` | The owner, then the builders, of the site at index `milestone_id`. An unknown index therefore makes the registry's `assign` abort |
+| `get_site(site_id) -> Site` | None | `SiteNotFound` | Read-only |
+| `get_grade(site_id) -> Option<Grade>` | None |  | `SiteReader`. `None` for an unknown site |
+| `can_build(site_id, who) -> bool` | None |  | `SiteReader`. True if `who` is the owner or a builder; false for an unknown site |
+| `version()` | None |  | Returns 1; reads no storage |
+
+`can_build` lets the Factory make the authorisation check in one cross-contract read that returns a single boolean. Returning the owner and builders instead would copy up to six addresses into the Factory and put the rule (owner or builder) in two contracts. The Factory still reads the grade separately through `get_grade`.
 
 Site checks use the same Attestation Registry, with the `target` argument set to the Site Registry's address and the milestone ID set to the site's `index`, so every attestation names exactly one site. The Site Registry implements `on_attestation` and `get_parties` so the Attestation Registry can treat it like an escrow. The registry's `init` therefore also takes the Site Registry address.
 
@@ -563,15 +583,26 @@ Site checks use the same Attestation Registry, with the `target` argument set to
 | 6 | UnknownAttestation |
 | 7 | InvalidHash |
 | 8 | NoPassingAttestation |
+| 9 | TooManyAttestations |
+| 10 | InvalidGrade |
+| 11 | Overflow |
+| 12 | TooManyBuilders |
+| 13 | BuilderExists |
+| 14 | BuilderNotFound |
+| 15 | InvalidBuilder |
 
 **Events**
 
 | Event | Data |
 | --- | --- |
+| `initialized` | governance, operator, registry |
+| `operator_set` | old, new |
 | `site_registered` | site\_id, owner, index |
 | `site_attested` | site\_id, attestation\_id, verdict, recorded (bool) |
-| `site_graded` | site\_id, grade |
+| `site_graded` | site\_id, grade, attestation\_ids |
 | `documents_updated` | site\_id, title\_docs\_hash |
+| `builder_added` | site\_id, builder |
+| `builder_removed` | site\_id, builder |
 
 ## Core flows
 
@@ -719,7 +750,7 @@ The protocol is ready when every invariant below is checked by automated tests, 
 | Time | Windows and delays at exactly the boundary, one second before, one second after | Ledger timestamp manipulation in tests |
 | Integration | Factory, escrow, registry and site registry together, with a real token contract | Integration test crate in the workspace |
 | Testnet | The full flow with passkey accounts, the relayer and a mock partner | Scripts in `scripts/e2e` |
-| Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports. `just cost` (in CI) runs `assign` and `submit_attestation` on a project with `MAX_MILESTONES` milestones, with and without a pending payee change on each, against the release Wasm, and fails above 50% of any mainnet per-transaction limit |
+| Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports. `just cost` (in CI) runs `assign` and `submit_attestation` on a project with `MAX_MILESTONES` milestones, with and without a pending payee change on each, against the release Wasm, plus a site check on a site holding `MAX_BUILDERS` builders and `MAX_SITE_ATTESTATIONS - 1` attestations, and fails above 50% of any mainnet per-transaction limit |
 
 Aim for full branch coverage of the escrow and registry before the audit.
 
@@ -820,7 +851,7 @@ Every write function returns an unsigned transaction plus its authorization entr
 
 1. Install the SDK and pick a network preset.
 2. Decide who your payees are (your licensed payout partner's address) and who your ready signers are.
-3. Register sites, or skip the Site Registry if your use case has no land (use a fixed site ID).
+3. Register sites. If your use case has no land, register one site per app and have the operator grade it.
 4. Run your own inspectors through `register_inspector` with your own operator, or use ours under an agreement. The protocol doesn't care who the inspectors are.
 5. Create projects, fund milestones, and listen for events to drive your UI.
 
@@ -868,8 +899,10 @@ An auditor should receive a frozen spec, complete tests and a threat model, so t
 | --- | --- |
 | Fake escrow receives attestations or impersonates a project | Registry accepts a target only if `factory.is_project(target)` or it is the stored Site Registry; escrow and Site Registry check the caller is the stored registry |
 | Replayed or double-counted attestation | Assignment marked used; `passed_by` holds distinct inspectors only |
-| Inspector attests on their own project | Conflict check against `get_parties(milestone_id)` at assignment and again at submission |
+| Inspector attests on their own project or site | Conflict check against `get_parties(milestone_id)` at assignment and again at submission |
 | Attestation credited to the wrong site | Site checks use the site's unique `index` as `milestone_id` |
+| Project created on rejected, unchecked or unknown land | Factory accepts only Approved or ApprovedWithRisk sites (`SiteNotFound`, `SiteRejected`, `SiteNotApproved`); new documents reset a site to Pending and clear its attestations |
+| Project created on someone else's approved site | Factory requires `can_build(site_id, owner)`: the site's owner or one of the builders the owner named (`NotAuthorisedForSite`) |
 | Release before the window closes | Timestamp check in `release`; tested at the exact boundary |
 | Payee swapped at release time | Payee read from storage only; changes after funding go through the delay |
 | Re-entrancy through the token | State updated before `token.transfer`; only tokens on the Factory's allowlist accepted |
@@ -1030,6 +1063,14 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 47. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
 48. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
 49. The test plan's state-machine layer is specified: randomised sequences compared with a reference model after every step, plus a liveness check that every milestone holding money can settle (the documented exception is a payee who has disappeared).
+
+**Site Registry: builders, grading rules and the Factory site checks**
+
+50. `Site.owner` is defined as the applicant whose right to build was verified by the land check (own title, inheritance papers or the title holder's signed consent), not necessarily the title holder. The owner registers sites (owner auth); the Actors table no longer lists site registration under the operator. `site_id` is defined exactly as `sha256(owner.to_xdr() ‖ boundary_hash)`.
+51. Added builders: `Site.builders` (at most `MAX_BUILDERS = 5`), `add_builder` and `remove_builder` (owner auth, any grade), errors 12 `TooManyBuilders`, 13 `BuilderExists`, 14 `BuilderNotFound` and 15 `InvalidBuilder` (the owner or the Site Registry itself), and events `builder_added` and `builder_removed`. `get_parties` returns the owner and the builders. `SiteReader` gains `can_build(site_id, who) -> bool`.
+52. `on_attestation` records at most `MAX_SITE_ATTESTATIONS = 32` attestations per site (new error 9 `TooManyAttestations`, which reverts the submission). `record_grade` rejects Pending with new error 10 `InvalidGrade` and works from any other grade, so the operator can downgrade. `update_documents` also clears the recorded attestations and keeps the builders. New error 11 `Overflow` for `NextSiteIndex`.
+53. Added the events `initialized` (governance, operator, registry) and `operator_set` (old, new), and `attestation_ids` to `site_graded`. Events are typed `#[contractevent]` structs with the `"sites"` tag.
+54. **Factory:** `create_project` accepts only Approved or ApprovedWithRisk sites (new Factory error 10 `SiteNotApproved` for Pending, so new documents can't reopen a Rejected site for building) and requires `can_build(site_id, owner)` (new Factory error 11 `NotAuthorisedForSite`). The integration note no longer suggests a fixed site ID. To be built in the Factory PR.
 
 ## Sources
 
