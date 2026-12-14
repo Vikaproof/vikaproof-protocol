@@ -1,6 +1,7 @@
 //! Resource cost of the conflict-of-interest check at the schedule limit: a project with
 //! `MAX_MILESTONES` milestones, each with its own payee and ready signer, so
-//! `get_parties` returns 129 addresses. Measures the real Attestation Registry and
+//! `get_parties` returns 129 addresses (193 when every milestone also has a pending payee
+//! change). Measures the real Attestation Registry and
 //! Project Escrow, loaded from their release Wasm, so VM and Wasm costs are included.
 //!
 //! Run with `just cost` (builds the Wasm first). Fails if any resource is above half of
@@ -105,6 +106,27 @@ fn report(what: &str, r: &InvocationResources, limits: &InvocationResourceLimits
 #[test]
 #[ignore = "needs the release Wasm; run with `just cost`"]
 fn conflict_check_at_max_milestones_stays_under_half_of_mainnet_limits() {
+    measure(false);
+}
+
+#[test]
+#[ignore = "needs the release Wasm; run with `just cost`"]
+fn conflict_check_with_every_milestone_pending_a_payee_change_stays_under_half() {
+    measure(true);
+}
+
+/// Runs `assign` and `submit_attestation` on the last of `MAX_MILESTONES` milestones and
+/// fails if either uses half of any mainnet limit. With `pending`, every milestone is
+/// funded and has a pending payee change first.
+fn measure(pending: bool) {
+    std::println!(
+        "\n=== {} ===",
+        if pending {
+            "every milestone with a pending payee change"
+        } else {
+            "no pending payee changes"
+        }
+    );
     let env = Env::default();
     env.mock_all_auths();
     let limits = InvocationResourceLimits::mainnet();
@@ -154,7 +176,23 @@ fn conflict_check_at_max_milestones_stays_under_half_of_mainnet_limits() {
     assert_eq!(escrow.get_parties(&0).len(), 2 * MAX_MILESTONES + 1);
 
     let id = MAX_MILESTONES - 1;
-    escrow.fund(&soroban_sdk::vec![&env, id]);
+    if pending {
+        let mut all = Vec::new(&env);
+        for i in 0..MAX_MILESTONES {
+            all.push_back(i);
+        }
+        escrow.fund(&all);
+        for i in 0..MAX_MILESTONES {
+            escrow.propose_payee(
+                &i,
+                &Address::generate(&env),
+                &BytesN::from_array(&env, &[7; 32]),
+            );
+        }
+        assert_eq!(escrow.get_parties(&0).len(), 3 * MAX_MILESTONES + 1);
+    } else {
+        escrow.fund(&soroban_sdk::vec![&env, id]);
+    }
     escrow.mark_ready(&id);
     let inspector = Address::generate(&env);
     registry.register_inspector(

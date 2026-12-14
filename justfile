@@ -12,7 +12,7 @@ test:
 
 # Measure the conflict-of-interest check at the milestone limit against mainnet limits (builds Wasm first)
 cost: build
-    cargo test -p integration-tests -- --ignored --nocapture
+    cargo test -p integration-tests -- --ignored --nocapture --test-threads=1
 
 # Check formatting and run clippy with warnings as errors
 lint:

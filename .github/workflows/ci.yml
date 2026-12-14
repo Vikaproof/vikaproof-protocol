@@ -57,7 +57,7 @@ jobs:
       # Fails if the conflict check at MAX_MILESTONES uses more than half of any
       # mainnet per-transaction limit.
       - name: Cost at the milestone limit
-        run: cargo test -p integration-tests -- --ignored --nocapture
+        run: cargo test -p integration-tests -- --ignored --nocapture --test-threads=1
       - name: Wasm sizes
         run: |
           ls -l target/wasm32v1-none/release/*.wasm
