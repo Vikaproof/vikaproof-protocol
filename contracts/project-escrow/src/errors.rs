@@ -23,4 +23,6 @@ pub enum Error {
     Overflow = 14,
     /// `required_passes` or `challenge_window` is zero, or the payee is the escrow itself.
     InvalidMilestone = 15,
+    /// A token transfer in `fund`, `refund` or `release` failed.
+    TransferFailed = 16,
 }

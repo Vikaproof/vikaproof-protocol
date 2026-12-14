@@ -139,12 +139,13 @@ impl ProjectEscrow {
         }
 
         Funded { ids, total }.publish(&env);
-        TokenClient::new(&env, &config.token).transfer(
+        transfer(
+            &env,
+            &config.token,
             &config.owner,
-            env.current_contract_address(),
-            &total,
-        );
-        Ok(())
+            &env.current_contract_address(),
+            total,
+        )
     }
 
     /// Funded -> Ready. Milestone's ready signer auth.
@@ -209,12 +210,13 @@ impl ProjectEscrow {
         }
 
         Refunded { ids, total }.publish(&env);
-        TokenClient::new(&env, &config.token).transfer(
+        transfer(
+            &env,
+            &config.token,
             &env.current_contract_address(),
             &config.owner,
-            &total,
-        );
-        Ok(())
+            total,
+        )
     }
 
     /// Stores a pending payee change with `effective_at = now + payee_delay`. Owner auth.
@@ -288,6 +290,22 @@ impl ProjectEscrow {
 /// States a milestone can be refunded from. See spec "Project Escrow > Functions".
 fn is_refundable(state: State) -> bool {
     matches!(state, State::Funded | State::Ready)
+}
+
+/// Moves `amount` of `token` and maps any failure to `TransferFailed`, so a token's own
+/// error code is never mistaken for one of the escrow's. The caller returns the error,
+/// which reverts every write and event made earlier in the call.
+fn transfer(
+    env: &Env,
+    token: &Address,
+    from: &Address,
+    to: &Address,
+    amount: i128,
+) -> Result<(), Error> {
+    match TokenClient::new(env, token).try_transfer(from, to, &amount) {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(Error::TransferFailed),
+    }
 }
 
 /// Sets this escrow's own pause flag. Governance auth. Setting the current value again is

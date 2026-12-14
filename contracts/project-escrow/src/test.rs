@@ -820,6 +820,18 @@ fn fund_fails_when_wrong_address_signs() {
 }
 
 #[test]
+fn fund_signed_without_the_token_transfer_fails_and_changes_nothing() {
+    let s = Setup::initialized();
+    let args: soroban_sdk::Vec<Val> = (s.ids(&[0]),).into_val(&s.env);
+    s.sign_as(&s.owner, "fund", args, &[]);
+    assert_eq!(s.try_fund(&[0]), Err(Error::TransferFailed));
+    assert_eq!(s.env.events().all().events().len(), 0);
+    assert_eq!(s.state(0), State::Draft);
+    assert_eq!(s.balance(&s.owner), OWNER_BALANCE);
+    s.assert_conserved();
+}
+
+#[test]
 fn fund_basic_errors() {
     let s = Setup::new();
     s.env.mock_all_auths();
@@ -897,11 +909,9 @@ fn fund_with_insufficient_owner_balance_fails_and_changes_nothing() {
     s.env.mock_all_auths();
     s.init_via_factory(&s.inputs);
 
-    // The token transfer fails inside `fund`, which reverts the whole call. The token
-    // contract's own error (code 10, BalanceError) propagates unchanged, so it decodes
-    // as the escrow's code 10. See the PR notes; the escrow raises no error of its own.
-    let r = s.client.try_fund(&s.ids(&[0, 2]));
-    assert_eq!(r.err(), Some(Ok(Error::NoPendingPayee)));
+    // The token transfer fails inside `fund`; the escrow reports it as its own
+    // `TransferFailed` and the whole call reverts.
+    assert_eq!(s.try_fund(&[0, 2]), Err(Error::TransferFailed));
     assert_eq!(s.env.events().all().events().len(), 0);
 
     assert_eq!(s.state(0), State::Draft);
