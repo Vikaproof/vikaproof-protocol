@@ -1,10 +1,10 @@
-# Vikaproof Protocol: On-chain Specification v0.2
+# Vikaproof Protocol: On-chain Specification v0.3
 
-Dec 12, 2026 · @McDavid Ojukwu
+Dec 15, 2026 · @McDavid Ojukwu
 
 ## Overview
 
-The Vikaproof Protocol is a set of Soroban contracts that releases money for a physical project only after independent inspectors attest that each stage is done. **Status: specification and scaffold.** Contract interfaces exist but are not implemented, nothing is deployed, and nothing is audited. This document is what you build, test and audit against. Vikaproof is the product, and the Vikaproof Protocol is its open-source on-chain layer.
+The Vikaproof Protocol is a set of Soroban contracts that releases money for a physical project only after independent inspectors attest that each stage is done. **Status: v0 contracts implemented and tested.** Nothing is deployed to mainnet, and nothing is audited; the spec will be frozen as v1.0 for the audit. This document is what you build, test and audit against. Vikaproof is the product, and the Vikaproof Protocol is its open-source on-chain layer.
 
 **What the protocol guarantees**
 
@@ -718,7 +718,7 @@ Keeping the escrow immutable is deliberate. Nobody, including us, can ever chang
 
 **Timelock**
 
-*Planned, not yet specified in detail.* The storage keys, function signatures, errors and events for the timelock are not part of v0.2 and will be specified in their own change. Until then, no contract exposes `propose_upgrade`, `execute_upgrade` or `cancel_upgrade`. The intended flow:
+*Planned, not yet specified in detail.* The storage keys, function signatures, errors and events for the timelock are not part of v0.3 and will be specified in their own change. Until then, no contract exposes `propose_upgrade`, `execute_upgrade` or `cancel_upgrade`. The intended flow:
 
 1. Governance calls `propose_upgrade(new_wasm_hash)`. The contract stores the hash with `eta = now + 7 days` and emits `upgrade_proposed`.
 2. During the delay, anyone can inspect the new code and owners can refund if they disagree.
@@ -1088,6 +1088,10 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 47. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
 48. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
 49. The test plan's state-machine layer is specified: randomised sequences compared with a reference model after every step, plus a liveness check that every milestone holding money can settle (the documented exception is a payee who has disappeared).
+
+## Changes since v0.2
+
+v0.3 records the decisions made while implementing the Site Registry and the Project Factory. Numbering continues from v0.2.
 
 **Site Registry: builders, grading rules and the Factory site checks**
 

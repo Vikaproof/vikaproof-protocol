@@ -33,3 +33,4 @@ All notable changes to this project are documented here. The format follows [Kee
 - Project Factory: `set_escrow_wasm`, `list_projects`, `EscrowVersion`, `OwnerProjects` and the `escrow_wasm_set` event are removed; `project_created` gains `token` (interface change).
 - CI: the test and build jobs are merged, so the Wasm is built before tests and `just test` runs `just build` first; the cost step is renamed "Cost checks".
 - Specification bumped to v0.2. See "Changes since v0.1" in `docs/spec.md`.
+- Specification bumped to v0.3. See "Changes since v0.2" in `docs/spec.md` (items 50 onward).
