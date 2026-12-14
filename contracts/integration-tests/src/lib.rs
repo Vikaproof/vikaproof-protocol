@@ -5,6 +5,10 @@
 #[cfg(test)]
 mod cost;
 #[cfg(test)]
+mod e2e;
+#[cfg(test)]
+mod factory;
+#[cfg(test)]
 mod setup;
 #[cfg(test)]
 mod sites;

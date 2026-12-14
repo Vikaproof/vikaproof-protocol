@@ -18,3 +18,6 @@ vikaproof-shared = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+attestation-registry = { path = "../attestation-registry" }
+project-escrow = { path = "../project-escrow" }
+site-registry = { path = "../site-registry" }

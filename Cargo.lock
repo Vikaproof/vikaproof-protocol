@@ -1406,6 +1406,9 @@ dependencies = [
 name = "project-factory"
 version = "0.1.0"
 dependencies = [
+ "attestation-registry",
+ "project-escrow",
+ "site-registry",
  "soroban-sdk",
  "vikaproof-shared",
 ]

@@ -445,38 +445,47 @@ Once the contractor has marked the milestone Ready, the work is done and the pay
 
 ## Project Factory
 
-The Factory deploys one Project Escrow per project from a stored Wasm hash, and is the source of truth for which escrows are genuine.
+The Factory deploys one Project Escrow per project from an escrow Wasm hash fixed at `init`, is the source of truth for which escrows are genuine, keeps the token allowlist and the delays new projects copy, and holds the global pause flag.
 
 ```rust
 #[contracttype]
 pub enum DataKey {
-    Governance,               // instance
-    Registry,                 // instance: Attestation Registry address
-    SiteRegistry,             // instance
-    EscrowWasmHash,           // instance: BytesN<32>
-    EscrowVersion,            // instance: u32
-    Paused,                   // instance: bool, global pause flag
-    PayeeDelay,               // instance: u64 seconds, copied into each new escrow's Config
-    ReadyTimeout,             // instance: u64 seconds, copied into each new escrow's Config
-    AllowedToken(Address),    // persistent: bool
-    IsProject(Address),       // persistent: bool
-    OwnerProjects(Address),   // persistent: Vec<Address>
+    Config,                   // instance: FactoryConfig
+    AllowedToken(Address),    // persistent: present only for allowed tokens
+    IsProject(Address),       // persistent: present only for escrows this Factory deployed
+}
+
+#[contracttype]
+pub struct FactoryConfig {
+    pub governance: Address,
+    pub registry: Address,          // Attestation Registry
+    pub site_registry: Address,
+    pub escrow_wasm_hash: BytesN<32>, // fixed at init; no setter
+    pub payee_delay: u64,           // seconds, copied into each new escrow's Config
+    pub ready_timeout: u64,         // seconds, copied into each new escrow's Config
+    pub paused: bool,               // global pause flag
 }
 ```
 
-| Function | Auth | Effect |
-| --- | --- | --- |
-| `init(governance, registry, site_registry, escrow_wasm_hash, payee_delay, ready_timeout)` | Governance, once | Stores config. `payee_delay` or `ready_timeout` of 0 or above 30 days (`MAX_DELAY`) fails with `InvalidConfig` |
-| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused, `TokenNotAllowed` when `token` is not on the allowlist, and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`, Pending → `SiteNotApproved` (only Approved and ApprovedWithRisk are accepted). Then `SiteReader::can_build(site_id, owner)` must be true (the owner is the site's owner or one of its builders), otherwise `NotAuthorisedForSite`. The grade and builders are checked only here: a later downgrade or a removed builder blocks new projects but never touches existing escrows, which don't read the site. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself, `payee_delay` copied from `PayeeDelay` and `ready_timeout` from `ReadyTimeout`), records it. Returns the escrow address |
-| `is_project(escrow) -> bool` | None | Used by the Attestation Registry to reject fake escrows |
-| `is_paused() -> bool` | None | Global pause flag, checked by every escrow in `fund` and `release` |
-| `list_projects(owner) -> Vec<Address>` | None | The owner's escrows |
-| `set_escrow_wasm(hash)` | Governance (timelock planned, see Governance) | New projects use the new escrow code. Existing projects are unchanged |
-| `set_token_allowed(token, allowed)` | Governance | Adds or removes a token from the allowlist |
-| `set_payee_delay(seconds)` | Governance | Sets `PayeeDelay` for new projects; 0 or above 30 days fails with `InvalidConfig`. Existing projects keep the delay in their `Config` |
-| `set_ready_timeout(seconds)` | Governance | Sets `ReadyTimeout` for new projects; 0 or above 30 days fails with `InvalidConfig`. Existing projects keep the timeout in their `Config` |
-| `pause()`, `unpause()` | Governance | Sets or clears the global pause flag |
-| `version()` | None | Returns the version |
+**Escrow code is fixed.** The escrow Wasm hash is set once in `init` and no function changes it, so governance can't swap the code new projects run. Escrows are deployed as a plain Wasm executable (not an external reference), so nobody, including the Factory, can change an escrow's code after deployment. A new escrow version means a new Factory and, until the timelock adds `add_factory` to the registry, a new Attestation Registry; the old ones keep serving the projects created through them, because each escrow names its Factory (for the pause) and registry for good. A timelocked upgrade of the Factory itself could still change the hash, which is why the timelock spec must cover it (see Governance).
+
+**Project addresses.** `create_project` deploys at `project_address(owner, salt)`: the Factory deploys with contract salt `sha256(owner.to_xdr() ‖ salt)`, so the address is deterministic and computable in advance, and another account can't take an owner's address by submitting the same `salt` first.
+
+Every function except `version` extends the instance TTL, and extends `AllowedToken` and `IsProject` entries when it reads or writes them.
+
+| Function | Auth | Order of checks | Effect |
+| --- | --- | --- | --- |
+| `init(governance, registry, site_registry, escrow_wasm_hash, payee_delay, ready_timeout)` | Governance, once | `AlreadyInitialized` (checked before auth), governance auth, then `InvalidConfig` if `payee_delay` or `ready_timeout` is 0 or above `MAX_DELAY` (30 days), or the hash is all zeros | Stores config, not paused. Emits `initialized` |
+| `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | `NotInitialized`, owner auth, `Paused`, `TokenNotAllowed` unless `token` is on the allowlist, `EmptyMilestones`, `TooManyMilestones` above `MAX_MILESTONES`, then the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`, Pending → `SiteNotApproved` (only Approved and ApprovedWithRisk are accepted), then `SiteReader::can_build(site_id, owner)` or `NotAuthorisedForSite`, then `ProjectExists` if `project_address(owner, salt)` is already a project | Deploys the escrow at `project_address(owner, salt)` and calls its `init` through `EscrowInit` with `Config { owner, token, registry, factory: this Factory, governance, site_id, payee_delay, ready_timeout, paused: false }`, the registry, governance and delays copied from `FactoryConfig`. Any error from the escrow's `init` (a milestone's amount, passes, window or payee) becomes `InvalidMilestones` and reverts the deployment. Records `IsProject(escrow)`. Emits `project_created`. Returns the escrow address. The grade and builders are checked only here: a later downgrade or a removed builder blocks new projects but never touches existing escrows, which don't read the site |
+| `project_address(owner, salt) -> Address` | None |  | The address `create_project` deploys to for this owner and salt |
+| `is_project(escrow) -> bool` | None |  | `ProjectIndex`. True only for escrows this Factory deployed; used by the Attestation Registry to reject fake escrows |
+| `is_paused() -> bool` | None |  | `ProjectIndex`. The global pause flag, checked by every escrow in `fund` and `release`; false before `init` |
+| `set_token_allowed(token, allowed)` | Governance | `NotInitialized`, governance auth | Adds or removes the token. Emits `token_allowed`, even if unchanged |
+| `set_payee_delay(seconds)`, `set_ready_timeout(seconds)` | Governance | `NotInitialized`, governance auth, `InvalidConfig` for 0 or above `MAX_DELAY` | Sets the value for new projects; existing projects keep the copy in their `Config`. Emits `payee_delay_set` or `ready_timeout_set` |
+| `pause()`, `unpause()` | Governance | `NotInitialized`, governance auth | Sets or clears the global pause flag, which also blocks `create_project`. Emits `paused` or `unpaused`, even if unchanged |
+| `get_config() -> FactoryConfig` (fails `NotInitialized`), `is_token_allowed(token) -> bool`, `version()` | None |  | Read-only |
+
+There is no per-owner or per-site listing; indexers build listings from `project_created`.
 
 **Errors**
 
@@ -493,19 +502,20 @@ pub enum DataKey {
 | 9 | InvalidConfig |
 | 10 | SiteNotApproved |
 | 11 | NotAuthorisedForSite |
+| 12 | ProjectExists |
+| 13 | TooManyMilestones |
+| 14 | InvalidMilestones |
 
 **Events**
 
 | Event | Data |
 | --- | --- |
-| `project_created` | owner, escrow, site\_id |
+| `initialized` | governance, registry, site\_registry, escrow\_wasm\_hash, payee\_delay, ready\_timeout |
+| `project_created` | owner, escrow, site\_id, token |
 | `paused` / `unpaused` | by |
-| `escrow_wasm_set` | hash, version |
 | `payee_delay_set` | seconds |
 | `ready_timeout_set` | seconds |
 | `token_allowed` | token, allowed |
-
-Upgrading the Factory's escrow code never touches existing escrows. A project keeps the code it was created with unless its own upgrade path is used (see Governance).
 
 ## Site Registry
 
@@ -699,24 +709,37 @@ Governance can stop releases and upgrade shared contracts after a public delay, 
 
 | Contract | Upgradable | Path |
 | --- | --- | --- |
-| Project Escrow | No, in v0 | Immutable once deployed. A bug is handled by pausing, letting owners refund, and moving to new escrows from the Factory |
+| Project Escrow | No, in v0 | Immutable once deployed. A bug is handled by pausing, letting owners refund, and moving to new escrows from a new Factory |
 | Attestation Registry | Yes | Timelocked upgrade |
-| Project Factory | Yes | Timelocked upgrade. `set_escrow_wasm` affects new projects only |
+| Project Factory | Yes | Timelocked upgrade. The escrow Wasm hash is fixed at `init`; a new escrow version means a new Factory |
 | Site Registry | Yes | Timelocked upgrade |
 
 Keeping the escrow immutable is deliberate. Nobody, including us, can ever change the code that holds the money. That's the strongest technical protection and the strongest argument that the company does not control customer funds. Stage-by-stage funding keeps the cost of this choice small: only one or two milestones are ever in an escrow.
 
 **Timelock**
 
-*Planned, not yet specified in detail.* The storage keys, function signatures, errors and events for the timelock are not part of v0.2 and will be specified in their own change. Until then, `set_escrow_wasm` is a governance-only function and no contract exposes `propose_upgrade`, `execute_upgrade` or `cancel_upgrade`. The intended flow:
+*Planned, not yet specified in detail.* The storage keys, function signatures, errors and events for the timelock are not part of v0.2 and will be specified in their own change. Until then, no contract exposes `propose_upgrade`, `execute_upgrade` or `cancel_upgrade`. The intended flow:
 
 1. Governance calls `propose_upgrade(new_wasm_hash)`. The contract stores the hash with `eta = now + 7 days` and emits `upgrade_proposed`.
 2. During the delay, anyone can inspect the new code and owners can refund if they disagree.
 3. After `eta`, governance calls `execute_upgrade()`, which calls `env.deployer().update_current_contract_wasm(hash)`.
 4. `cancel_upgrade()` is available until execution.
 
+The timelock spec must cover, before mainnet:
+
+- Storage for the pending upgrade (hash and `eta`), with one pending upgrade at a time per contract.
+- `propose_upgrade`, `execute_upgrade` and `cancel_upgrade`: who may call them, their errors and events.
+- The delay (7 days) and whether it can change; if it can, the change is itself timelocked.
+- Storage migration across versions (a `migrate` step, version bumps), tested with real Wasm.
+- A timelocked `add_factory` (and possibly `remove_factory`) on the Attestation Registry, so one registry can accept projects from several Factories and a new escrow version doesn't need a new registry.
+- That the Factory's fixed escrow Wasm hash can change only through a timelocked Factory upgrade, and how that is announced.
+- Governance key rotation, which is handled at the account level (see Keys), reviewed together with upgrades.
+- Whether there is any emergency path besides pause (the current answer is no).
+
 **Keys**
 
+- Mainnet governance must be a multisig account: for example a Stellar account with a 2-of-3 signer threshold whose keys are held by different people, or an audited smart account. A lost or compromised key is replaced by changing the account's signers, which keeps the address, so every contract (including every escrow, which stores the governance address for good) keeps working. No contract has a `set_governance` function, by design: it couldn't reach existing escrows anyway.
+- Testnet may use a single key.
 - Governance multisig: signers outside the core team, keys on hardware devices, a written signing procedure.
 - Operator rotation: governance can replace the operator at once if its key is suspected compromised. The operator can't move funds, so a stolen key can cause bad assignments, not theft.
 
@@ -748,9 +771,9 @@ The protocol is ready when every invariant below is checked by automated tests, 
 | Auth | Each function rejects every address except the intended one | Explicit auth mocks per address, checking the recorded auth tree |
 | State machine | Random sequences of up to 40 actions across every escrow function, with right and wrong signers, an owner who is also a payee, blocked payees, direct token transfers, both pauses and time jumps to one second either side of every window and delay. After every step the contract must match a reference model exactly (the result of each call, every milestone, every balance, `get_parties`, the pause flag), a failed call must change nothing and emit nothing, and I-1 to I-7 and I-9 to I-11 are checked (I-8's conflict check itself is covered by the registry tests; the escrow side, `get_parties`, is compared with the model). At the end of each sequence every milestone holding money is driven to a final state and the escrow must hold only direct transfers, apart from the documented gap of a payee who has disappeared | `proptest`, `contracts/project-escrow/src/invariants.rs`: 256 cases in `just test` and CI, `just fuzz` for 5,000; failures are saved in `proptest-regressions/` and re-run first |
 | Time | Windows and delays at exactly the boundary, one second before, one second after | Ledger timestamp manipulation in tests |
-| Integration | Factory, escrow, registry and site registry together, with a real token contract | Integration test crate in the workspace |
+| Integration | Factory, escrow, registry and site registry together, with a real token contract; projects are created through the real Factory from the release escrow Wasm, including one end-to-end release | Integration test crate in the workspace. `just test` and CI build the Wasm first, so no test is skipped |
 | Testnet | The full flow with passkey accounts, the relayer and a mock partner | Scripts in `scripts/e2e` |
-| Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports. `just cost` (in CI) runs `assign` and `submit_attestation` on a project with `MAX_MILESTONES` milestones, with and without a pending payee change on each, against the release Wasm, plus a site check on a site holding `MAX_BUILDERS` builders and `MAX_SITE_ATTESTATIONS - 1` attestations, and fails above 50% of any mainnet per-transaction limit |
+| Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports. `just cost` (in CI) runs `create_project` with `MAX_MILESTONES` milestones, and `assign` and `submit_attestation` on a project with `MAX_MILESTONES` milestones, with and without a pending payee change on each, against the release Wasm, plus a site check on a site holding `MAX_BUILDERS` builders and `MAX_SITE_ATTESTATIONS - 1` attestations, and fails above 50% of any mainnet per-transaction limit |
 
 Aim for full branch coverage of the escrow and registry before the audit.
 
@@ -910,7 +933,9 @@ An auditor should receive a frozen spec, complete tests and a threat model, so t
 | Funds stuck forever | Refund path for every funded state before review; refunds work while paused |
 | State archived mid-project | Bump-on-access plus a keeper; archived entries are restorable |
 | Front-run initialisation | Governance signature required inside `init` (the Factory's signature for escrows) |
-| Malicious upgrade | Escrow immutable; other contracts behind a 7-day timelock (planned, see Governance) |
+| Malicious upgrade | Escrow immutable; the Factory's escrow Wasm hash fixed at `init`; other contracts behind a 7-day timelock (planned, see Governance) |
+| Escrow address taken by someone else's deployment | The Factory mixes the owner into the deployment salt (`project_address(owner, salt)`); only the Factory can deploy at its addresses |
+| Governance key lost or compromised | Mainnet governance is a multisig account; signers are replaced at the account level, keeping the address every contract stores |
 
 **Before the audit**
 
@@ -1071,6 +1096,14 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 52. `on_attestation` records at most `MAX_SITE_ATTESTATIONS = 32` attestations per site (new error 9 `TooManyAttestations`, which reverts the submission). `record_grade` rejects Pending with new error 10 `InvalidGrade` and works from any other grade, so the operator can downgrade. `update_documents` also clears the recorded attestations and keeps the builders. New error 11 `Overflow` for `NextSiteIndex`.
 53. Added the events `initialized` (governance, operator, registry) and `operator_set` (old, new), and `attestation_ids` to `site_graded`. Events are typed `#[contractevent]` structs with the `"sites"` tag.
 54. **Factory:** `create_project` accepts only Approved or ApprovedWithRisk sites (new Factory error 10 `SiteNotApproved` for Pending, so new documents can't reopen a Rejected site for building) and requires `can_build(site_id, owner)` (new Factory error 11 `NotAuthorisedForSite`). The integration note no longer suggests a fixed site ID. To be built in the Factory PR.
+
+**Project Factory: implementation decisions**
+
+55. The escrow Wasm hash is fixed at `init` (an all-zero hash fails with `InvalidConfig`). Removed `set_escrow_wasm`, `DataKey::EscrowVersion` and the `escrow_wasm_set` event. A new escrow version means a new Factory (and, until the timelock adds `add_factory`, a new registry). Escrows are deployed as a plain Wasm executable.
+56. `create_project` deploys at `project_address(owner, salt)`, using contract salt `sha256(owner.to_xdr() ‖ salt)`, and fails with new error 12 `ProjectExists` if that address is already a project. It checks the schedule size itself (new error 13 `TooManyMilestones`) and turns any error from the escrow's `init` into new error 14 `InvalidMilestones`, which reverts the deployment. The order of checks is specified.
+57. Removed `DataKey::OwnerProjects` and `list_projects`; indexers build listings from `project_created`, which gains `token`. The instance config is one `FactoryConfig` entry under `DataKey::Config`.
+58. Added the `initialized` event and the read functions `get_config() -> FactoryConfig`, `is_token_allowed(token)` and `project_address(owner, salt)`.
+59. Governance: mainnet governance must be a multisig account whose signers are rotated at the account level (no `set_governance`); testnet may use one key. The timelock spec's checklist is listed under Governance > Timelock.
 
 ## Sources
 
