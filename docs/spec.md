@@ -37,12 +37,12 @@ Six actors touch the protocol, and none of the platform-side actors can move fun
 
 | Actor | Address type | Can | Cannot |
 | --- | --- | --- | --- |
-| Owner | Smart wallet (C-address) controlled by the owner's passkeys | Create a project, fund milestones, approve early, challenge, refund unreleased milestones, propose and execute payee changes, order a re-check | Release without the required passes. Refund a milestone in review or approved, or a Ready milestone before the Ready timeout |
-| Payee | Licensed payout partner's Stellar address, with a payout reference per milestone | Receive releases. Mark a milestone ready (through a signer the owner names at creation) | Change amounts or destinations |
+| Owner | Smart wallet (C-address) controlled by the owner's passkeys | Create a project, fund milestones, approve early, challenge, refund unreleased milestones, propose payee changes (with the payee's co-signature once the milestone is Ready), cancel them, add milestones, order a re-check | Release without the required passes. Refund a milestone in review or approved, or a Ready milestone before the Ready timeout |
+| Payee | Licensed payout partner's Stellar address, with a payout reference per milestone | Receive releases. Mark a milestone ready (through a signer the owner names at creation). Co-sign, or cancel, a payee change once the milestone is Ready | Change amounts or destinations |
 | Inspector | Inspector's passkey smart wallet | Submit an attestation for a milestone assigned to them | Attest without an assignment. Attest on a project where they are owner, payee or ready-signer. Attest twice for one milestone |
 | Operator | Platform backend key (multisig recommended) | Register and suspend inspectors, assign inspectors, order re-checks, register sites, record site grades | Transfer tokens. Change payees, amounts or states except through the functions listed |
 | Governance | Multisig of team and outside signers | Pause and unpause releases, rotate the operator, propose and execute timelocked upgrades | Transfer tokens. Bypass the upgrade timelock |
-| Anyone | Any address | Call `release` once conditions are met, read all state, extend TTLs | Anything else |
+| Anyone | Any address | Call `release` and `execute_payee` once conditions are met, read all state, extend TTLs | Anything else |
 
 **Why `release` is open to anyone:** once the rules are satisfied, nobody should be able to block payment. A keeper bot run by the platform calls it in practice, but if the platform disappears, the owner, the payee or anyone else can still trigger it.
 
@@ -65,7 +65,7 @@ All contracts follow the same rules for tokens, time, IDs, hashes, authorization
 | Errors | One `#[contracterror]` enum per contract, `u32` codes, never reused |
 | Events | Topics `(contract_tag, event_name)`, data is a typed struct, defined with `#[contractevent(topics = ["<tag>", "<name>"])]`. Tags: `"registry"`, `"escrow"`, `"factory"`, `"sites"`. Every state change emits one event |
 | Version | Every contract exposes `version() -> u32` |
-| Shared crate | Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types` and are re-exported by each contract. Contract-only types stay in their contract. Schedule limits (`MAX_CHALLENGE_WINDOW`, `MAX_REQUIRED_PASSES`, `MAX_MILESTONES`) live in `vikaproof-shared::limits` |
+| Shared crate | Types used by more than one contract (`Tier`, `Verdict`, `Kind`, `State`, `Grade`, `Config`, `MilestoneInput`) live in `vikaproof-shared::types` and are re-exported by each contract. Contract-only types stay in their contract. Schedule and delay limits (`MAX_CHALLENGE_WINDOW`, `MAX_REQUIRED_PASSES`, `MAX_MILESTONES`, `MAX_DELAY`) live in `vikaproof-shared::limits` |
 
 **Cross-contract interfaces**
 
@@ -248,14 +248,13 @@ Each project gets its own escrow contract, deployed by the Factory. It holds onl
 pub enum DataKey {
     Config,                // instance: Config
     MilestoneCount,        // instance: u32
-    Milestone(u32),        // persistent: Milestone
-    PendingPayee(u32),     // persistent: PendingPayee
+    Milestone(u32),        // persistent: Milestone, including any pending payee change
 }
 ```
 
 ### Types
 
-`Config`, `MilestoneInput`, `Kind` and `State` are defined in `vikaproof-shared::types` (the Factory builds `Config` and passes `MilestoneInput`s through). `Milestone` and `PendingPayee` are local.
+`Config`, `MilestoneInput`, `Kind` and `State` are defined in `vikaproof-shared::types` (the Factory builds `Config` and passes `MilestoneInput`s through). `Milestone`, `PayeeChange` and `PendingPayee` are local. A pending payee change lives inside its `Milestone`, so `get_parties` reads no extra entries for it and every write that ends a milestone also clears it.
 
 ```rust
 #[contracttype]
@@ -292,13 +291,19 @@ pub struct Milestone {
     pub passed_by: Vec<Address>,  // distinct inspectors who passed it
     pub review_started_at: u64,
     pub ready_at: u64,            // when it last became Ready (0 until then); starts the Ready timeout
+    pub pending_payee: PayeeChange,
 }
+
+// A contract enum rather than Option, which #[contracttype] struct fields can't hold for custom types.
+#[contracttype]
+pub enum PayeeChange { None, Pending(PendingPayee) }
 
 #[contracttype]
 pub struct PendingPayee {
     pub payee: Address,
     pub payout_ref: BytesN<32>,
     pub effective_at: u64,
+    pub payee_consented: bool,    // true if the current payee also signed (required from Ready onwards)
 }
 ```
 
@@ -306,8 +311,8 @@ pub struct PendingPayee {
 
 | Function | Auth | Allowed from | Effect |
 | --- | --- | --- | --- |
-| `init(config, milestones)` | `config.factory`, once |  | `AlreadyInitialized` is checked before auth. Requires `config.factory.require_auth()`. A zero `payee_delay` or `ready_timeout` fails with `InvalidConfig`. An empty schedule fails with `EmptyInput`, more than `MAX_MILESTONES` inputs with `TooManyMilestones`, and every input is validated (see *Milestone input rules*). Stores config and the schedule. Every milestone starts in Draft. Emits `milestones_added { first_id: 0, count }` |
-| `add_milestones(inputs)` | Owner | Any time | Appends milestones in Draft (for BOQ revisions) |
+| `init(config, milestones)` | `config.factory`, once |  | `AlreadyInitialized` is checked before auth. Requires `config.factory.require_auth()`. A `payee_delay` or `ready_timeout` of 0 or above `MAX_DELAY` (30 days) fails with `InvalidConfig`. An empty schedule fails with `EmptyInput`, more than `MAX_MILESTONES` inputs with `TooManyMilestones`, and every input is validated (see *Milestone input rules*). Stores config and the schedule. Every milestone starts in Draft. Emits `milestones_added { first_id: 0, count }` |
+| `add_milestones(inputs)` | Owner | Any time. Works while paused | Appends milestones in Draft (for BOQ revisions), with ids continuing from the current count. `EmptyInput` for an empty list; `TooManyMilestones` if the project would exceed `MAX_MILESTONES` (the sum uses checked addition, so it can't wrap); every input is validated as in `init`. All or nothing. Emits `milestones_added { first_id, count }` |
 | `cancel_milestone(id)` | Owner | Draft | Cancelled. Emits `milestone_cancelled` |
 | `set_payee(id, payee, payout_ref)` | Owner | Draft | Replaces payee and payout reference at once, since no money is at risk. The payee can't be the escrow itself (`InvalidMilestone`); `payout_ref` is not checked. Emits `payee_changed` |
 | `fund(ids)` | Owner | Draft, not paused | Fails with `Paused` if the escrow's own `paused` flag or `factory.is_paused()` is true, then `EmptyInput` for an empty list. Each milestone becomes Funded, then the exact total is pulled from the owner's wallet with `token.transfer`. A repeated id fails with `WrongState`. Emits `funded` (see *Money movement rules*) |
@@ -315,13 +320,13 @@ pub struct PendingPayee {
 | `on_attestation(milestone_id, attestation_id, inspector, verdict, is_recheck)` | Attestation Registry only | Ready, InReview, Challenged | Requires `config.registry.require_auth()` before reading the milestone. `WrongState` in any other state. See *Attestation rules* below. Works while paused |
 | `approve_early(id)` | Owner | InReview | Approved, before or after the window closes. Emits `approved { early: true }`. Works while paused |
 | `challenge(id, reason_hash)` | Owner | InReview, while `now < window_ends_at` | `WrongState` unless InReview, then `WindowClosed` once `now >= window_ends_at`. Challenged. `reason_hash` is not checked. Emits `challenged`. The backend assigns a re-check. Works while paused |
-| `release(id)` | Anyone | Approved, or InReview once `now >= window_ends_at`. Not paused | Fails with `Paused` if the escrow's own `paused` flag or `factory.is_paused()` is true, then `MilestoneNotFound`, then `WindowOpen` (InReview before the window ends) or `WrongState` (any other state). Released, then exactly the recorded amount is transferred to the stored payee. Emits `released`. If the transfer fails, `TransferFailed` and nothing changes (see *Unpayable release*) |
-| `refund(ids)` | Owner | Funded; Ready once the Ready timeout has passed. Works while paused | `EmptyInput` for an empty list. Each milestone becomes Refunded, then the total of their recorded amounts is transferred back to the owner. A Ready milestone before its timeout fails with `DelayNotElapsed` (see *Ready timeout*). A repeated id fails with `WrongState`. Emits `refunded` (see *Money movement rules*) |
-| `propose_payee(id, payee, payout_ref)` | Owner | Funded, Ready, InReview, Challenged, Approved | Stores a pending change with `effective_at = now + payee_delay` |
-| `execute_payee(id)` | Owner | After `effective_at` | Replaces payee and payout reference |
-| `cancel_payee(id)` | Owner | While pending | Deletes the pending change |
+| `release(id)` | Anyone | Approved, or InReview once `now >= window_ends_at`. Not paused | Fails with `Paused` if the escrow's own `paused` flag or `factory.is_paused()` is true, then `MilestoneNotFound`, then `WindowOpen` (InReview before the window ends) or `WrongState` (any other state). Released (clearing any pending payee change), then exactly the recorded amount is transferred to the stored payee. Emits `released`. If the transfer fails, `TransferFailed` and nothing changes (see *Unpayable release*) |
+| `refund(ids)` | Owner | Funded; Ready once the Ready timeout has passed. Works while paused | `EmptyInput` for an empty list. Each milestone becomes Refunded (clearing any pending payee change), then the total of their recorded amounts is transferred back to the owner. A Ready milestone before its timeout fails with `DelayNotElapsed` (see *Ready timeout*). A repeated id fails with `WrongState`. Emits `refunded` (see *Money movement rules*) |
+| `propose_payee(id, payee, payout_ref)` | Owner in Funded; owner **and** current payee in Ready, InReview, Challenged, Approved | Funded, Ready, InReview, Challenged, Approved. Works while paused | Checks config, requires the owner's auth, reads the milestone, then `WrongState` in any other state, then the current payee's auth from Ready onwards (once, if the owner is the payee), then `InvalidMilestone` if the new payee is the escrow. Stores a pending change with `effective_at = now + payee_delay` and `payee_consented`, replacing any existing one and restarting the delay. Emits `payee_proposed` (see *Payee change rules*) |
+| `execute_payee(id)` | Anyone | Funded, Ready, InReview, Challenged, Approved, once `now >= effective_at`. Works while paused | `WrongState` in any other state, `NoPendingPayee`, `DelayNotElapsed`, then `PayeeConsentRequired` if the milestone is now Ready or later and the change wasn't signed by the payee. Replaces payee and payout reference, clears the change. Emits `payee_changed` |
+| `cancel_payee(id, by)` | `by`: the owner, or the current payee from Ready onwards | While pending. Works while paused | Requires `by.require_auth()`, then `NoPendingPayee`, then `Unauthorized` if `by` is neither the owner nor (in Ready, InReview, Challenged or Approved) the current payee. Clears the change. Emits `payee_cancelled { id, payee, by }` |
 | `pause()`, `unpause()` | Governance |  | Blocks or allows `fund` and `release` for this escrow (see also the Factory's global pause). Setting the current value again is allowed and still emits the event. Moves no tokens |
-| `get_config() -> Config`, `get_milestone(id) -> Milestone` (fails `MilestoneNotFound`), `get_pending_payee(id) -> Option<PendingPayee>`, `get_parties(milestone_id) -> Vec<Address>`, `version()` | None |  | Read-only. Every getter except `version` fails with `NotInitialized` if config is missing. `get_parties` ignores `milestone_id` and returns the owner, then each milestone's payee and ready signer in milestone order, each address once, for milestones in every state (project-wide conflict check). It reads, and so extends the TTL of, every milestone |
+| `get_config() -> Config`, `get_milestone(id) -> Milestone` (fails `MilestoneNotFound`), `get_pending_payee(id) -> Option<PendingPayee>` (fails `MilestoneNotFound`), `get_parties(milestone_id) -> Vec<Address>`, `version()` | None |  | Read-only. Every getter except `version` fails with `NotInitialized` if config is missing. `get_parties` ignores `milestone_id` and returns the owner, then each milestone's payee, ready signer and pending payee (if any) in milestone order, each address once, for milestones in every state (project-wide conflict check). It reads, and so extends the TTL of, every milestone |
 
 **Milestone input rules**
 
@@ -332,6 +337,7 @@ Every `MilestoneInput`, in `init` and later in `add_milestones`, must have `amou
 | `MAX_CHALLENGE_WINDOW` | 2\_592\_000 seconds (30 days) |
 | `MAX_REQUIRED_PASSES` | 5 |
 | `MAX_MILESTONES` | 64 per project |
+| `MAX_DELAY` | 2\_592\_000 seconds (30 days), the largest `payee_delay` or `ready_timeout` |
 
 The window ends at `window_ends_at = review_started_at + challenge_window`, computed with saturating addition. Saturation is unreachable while the window is capped at 30 days.
 
@@ -365,7 +371,17 @@ Once a contractor has marked a milestone Ready, the work is done and waiting for
 
 **Unpayable release**
 
-If the payee can't receive the token (for example the Stellar Asset Contract has deauthorized it, or it has no trustline), `release` fails with `TransferFailed` and the milestone stays Approved (or InReview), with its money still in escrow. The recovery path is a payee change through `propose_payee` and `execute_payee` (escrow PR 3), after which `release` pays the new payee.
+If the payee can't receive the token (for example the Stellar Asset Contract has deauthorized it, or it has no trustline), `release` fails with `TransferFailed` and the milestone stays Approved (or InReview), with its money still in escrow. The recovery path is a payee change through `propose_payee` and `execute_payee`, after which `release` pays the new payee. From Ready onwards that change needs the current payee's co-signature, so a payee who can sign but can't receive (for example a deauthorized account) can recover; one who has disappeared can't (see the threat model's known gaps).
+
+**Payee change rules**
+
+- **Who proposes.** In Funded, the owner alone. In Ready, InReview, Challenged or Approved, the owner and the current payee together. Once the contractor has said the work is done, the payment for it can't be redirected without the payee's consent. This protects contractors, for the same reason as the Ready timeout. In any other state, `WrongState`; a Draft milestone uses `set_payee`.
+- **Replacing.** A new proposal replaces the pending one, needs the same signatures as a fresh proposal in the current state, and restarts the delay.
+- **Executing.** Anyone may call `execute_payee` once `now >= effective_at`, while the milestone still holds money. A change proposed in Funded by the owner alone can't be executed once the milestone is Ready or later (`PayeeConsentRequired`), so an owner can't propose early, wait for the work, and then redirect the payment. The owner and payee can re-propose it together.
+- **Cancelling.** The owner can cancel any time. The current payee can cancel from Ready onwards, withdrawing consent; in Funded, an owner-only change is the owner's call. Anyone else gets `Unauthorized`.
+- **Ending.** `refund` and `release` clear a pending change on the milestones they touch, in the same write as the state change. No separate event is emitted; `refunded` or `released` implies it.
+- **Parties.** `get_parties` includes every pending payee, so an inspector can't be assigned to a project they're about to become payee of.
+- **Pause.** Pause blocks none of these, since no money moves.
 
 ### Milestone lifecycle
 
@@ -377,14 +393,16 @@ Refund also works from Ready once the Ready timeout has passed, and approve\_ear
 
 The payee is the address that receives a milestone's money. It is written into the milestone when the project is created, so the escrow already knows exactly where the cement money goes before any money arrives. Nobody can change it at the moment of release.
 
-While a milestone is still in Draft, with no money in it, the owner can edit its payee instantly. Once it is funded, changing the payee is a deliberate two-step action: the owner proposes the change with their passkey, waits 48 hours while alerts go out by email, SMS and push, then confirms it. If someone steals the owner's unlocked phone and proposes their own address, the owner sees the alert and cancels it. The money never moves.
+While a milestone is still in Draft, with no money in it, the owner can edit its payee instantly. Once it is funded, changing the payee is a deliberate two-step action: the owner proposes the change with their passkey, and it takes effect only after 48 hours while alerts go out by email, SMS and push. If someone steals the owner's unlocked phone and proposes their own address, the owner sees the alert and cancels it. The money never moves.
+
+Once the contractor has marked the milestone Ready, the work is done and the payee is owed the money, so the payee must co-sign any change, and can cancel one. Without this, an owner could redirect the payment for finished work, the same risk the Ready timeout addresses for refunds.
 
 ### Errors
 
 | Code | Name |
 | --- | --- |
 | 1 | AlreadyInitialized |
-| 2 | Unauthorized (reserved; signature failures abort the call instead of returning this) |
+| 2 | Unauthorized (`cancel_payee` by someone who is neither the owner nor the consenting payee; signature failures still abort the call) |
 | 3 | MilestoneNotFound |
 | 4 | WrongState |
 | 5 | InvalidAmount |
@@ -401,6 +419,7 @@ While a milestone is still in Draft, with no money in it, the owner can edit its
 | 16 | TransferFailed |
 | 17 | InvalidConfig |
 | 18 | TooManyMilestones |
+| 19 | PayeeConsentRequired |
 
 ### Events
 
@@ -417,7 +436,8 @@ While a milestone is still in Draft, with no money in it, the owner can edit its
 | `released` | id, payee, amount, payout\_ref |
 | `refunded` | ids, total |
 | `payee_proposed` | id, payee, effective\_at |
-| `payee_changed` / `payee_cancelled` | id, payee |
+| `payee_changed` | id, payee |
+| `payee_cancelled` | id, payee (the proposed one), by |
 | `milestone_cancelled` | id |
 | `paused` / `unpaused` | by |
 
@@ -444,15 +464,15 @@ pub enum DataKey {
 
 | Function | Auth | Effect |
 | --- | --- | --- |
-| `init(governance, registry, site_registry, escrow_wasm_hash, payee_delay, ready_timeout)` | Governance, once | Stores config |
+| `init(governance, registry, site_registry, escrow_wasm_hash, payee_delay, ready_timeout)` | Governance, once | Stores config. `payee_delay` or `ready_timeout` of 0 or above 30 days (`MAX_DELAY`) fails with `InvalidConfig` |
 | `create_project(owner, token, site_id, milestones, salt) -> Address` | Owner | Fails with `Paused` when paused, `TokenNotAllowed` when `token` is not on the allowlist, and `EmptyMilestones` when `milestones` is empty. Reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. Deploys an escrow with a deterministic address from `salt`, calls its `init` through `EscrowInit` (with `factory` set to itself, `payee_delay` copied from `PayeeDelay` and `ready_timeout` from `ReadyTimeout`), records it. Returns the escrow address |
 | `is_project(escrow) -> bool` | None | Used by the Attestation Registry to reject fake escrows |
 | `is_paused() -> bool` | None | Global pause flag, checked by every escrow in `fund` and `release` |
 | `list_projects(owner) -> Vec<Address>` | None | The owner's escrows |
 | `set_escrow_wasm(hash)` | Governance (timelock planned, see Governance) | New projects use the new escrow code. Existing projects are unchanged |
 | `set_token_allowed(token, allowed)` | Governance | Adds or removes a token from the allowlist |
-| `set_payee_delay(seconds)` | Governance | Sets `PayeeDelay` for new projects. Existing projects keep the delay in their `Config` |
-| `set_ready_timeout(seconds)` | Governance | Sets `ReadyTimeout` for new projects. Existing projects keep the timeout in their `Config` |
+| `set_payee_delay(seconds)` | Governance | Sets `PayeeDelay` for new projects; 0 or above 30 days fails with `InvalidConfig`. Existing projects keep the delay in their `Config` |
+| `set_ready_timeout(seconds)` | Governance | Sets `ReadyTimeout` for new projects; 0 or above 30 days fails with `InvalidConfig`. Existing projects keep the timeout in their `Config` |
 | `pause()`, `unpause()` | Governance | Sets or clears the global pause flag |
 | `version()` | None | Returns the version |
 
@@ -468,6 +488,7 @@ pub enum DataKey {
 | 6 | Paused |
 | 7 | EmptyMilestones |
 | 8 | TokenNotAllowed |
+| 9 | InvalidConfig |
 
 **Events**
 
@@ -601,10 +622,10 @@ The owner can refund any Funded or Ready milestone back to their wallet at any t
 
 For a milestone still in Draft, the owner calls `set_payee` and the change takes effect at once, because no money is at risk. For a funded milestone:
 
-1. The owner calls `propose_payee` with their passkey.
+1. The owner calls `propose_payee` with their passkey. From Ready onwards, the current payee co-signs the same call.
 2. The backend sends alerts on every channel. The change is visible on-chain.
-3. After 48 hours, the owner calls `execute_payee`, again with their passkey. Until then, they can `cancel_payee`.
-4. A release during the waiting period still goes to the current payee.
+3. After 48 hours, anyone (in practice the keeper) calls `execute_payee`. Until then, the owner can `cancel_payee`, and so can the current payee from Ready onwards.
+4. A release during the waiting period still goes to the current payee, and clears the pending change.
 
 ## Wallets, signing and fee sponsorship
 
@@ -682,7 +703,7 @@ The protocol is ready when every invariant below is checked by automated tests, 
 | I-4 | A release needs at least `required_passes` Pass attestations from distinct inspectors, each assigned to that milestone |
 | I-5 | A release from InReview happens only after the challenge window has closed |
 | I-6 | No function callable by the operator or governance transfers tokens |
-| I-7 | A funded milestone's payee changes only after `payee_delay`, and only with the owner's signature on both steps |
+| I-7 | A funded milestone's payee changes only after `payee_delay`, only through a proposal the owner signed, and, once the milestone is Ready or later, only through one the current payee also signed |
 | I-8 | An inspector can't attest on a project where they are the owner, a payee or a ready signer. The conflict check runs at `assign` **and** at `submit_attestation`, because a project's parties can change after assignment (for example through `set_payee` or `add_milestones`) |
 | I-9 | Only escrows deployed by the Factory, or the Site Registry, receive attestations |
 | I-10 | Refunds work while paused; funding and releases do not |
@@ -698,7 +719,7 @@ The protocol is ready when every invariant below is checked by automated tests, 
 | Time | Windows and delays at exactly the boundary, one second before, one second after | Ledger timestamp manipulation in tests |
 | Integration | Factory, escrow, registry and site registry together, with a real token contract | Integration test crate in the workspace |
 | Testnet | The full flow with passkey accounts, the relayer and a mock partner | Scripts in `scripts/e2e` |
-| Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports |
+| Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports. `just cost` (in CI) runs `assign` and `submit_attestation` on a project with `MAX_MILESTONES` milestones, with and without a pending payee change on each, against the release Wasm, and fails above 50% of any mainnet per-transaction limit |
 
 Aim for full branch coverage of the escrow and registry before the audit.
 
@@ -957,7 +978,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 8. Stated return types: `submit_attestation -> u64`, `get_inspector -> Inspector`, `get_attestation -> Option<Attestation>`, `get_milestone_attestations -> Vec<u64>`.
 9. Added `get_config() -> RegistryConfig` (`governance`, `operator`, `factory`, `site_registry`, `assignment_ttl`), error 14 `InvalidConfig` (`init` with `assignment_ttl == 0`), and the events `initialized` (governance, operator, factory, site\_registry, assignment\_ttl) and `operator_set` (old, new). `NextAttestationId` starts at 1, so 0 is never a valid attestation ID. `init` checks `AlreadyInitialized` before requiring auth.
 10. `version()` is pure and reads no storage, so it is the one call that doesn't extend the instance TTL.
-11. Error `Unauthorized` is reserved and never returned in every contract (code 3 in the registry, Factory and Site Registry, code 2 in the escrow): a failed `require_auth` aborts the call instead. Documented that the keeper extends TTLs with `ExtendFootprintTTL` transactions, so the contracts need no `extend_*` functions.
+11. Error `Unauthorized` is reserved and never returned in every contract (code 3 in the registry, Factory and Site Registry, code 2 in the escrow): a failed `require_auth` aborts the call instead. (The escrow later returns code 2 from `cancel_payee`; see the escrow items below.) Documented that the keeper extends TTLs with `ExtendFootprintTTL` transactions, so the contracts need no `extend_*` functions.
 12. **Interface change:** in the Attestation Registry, the parameter and field named `escrow` is renamed `target` wherever it can mean a Project Escrow or the Site Registry: `assign`, `submit_attestation`, `get_milestone_attestations`, `Attestation.target` and the `assigned` and `attested` events.
 13. Specified the assignment rules: the order of checks in `assign`, expiry and overwrite of unused assignments (live while `now <= assigned_at + assignment_ttl`, the same rule `submit_attestation` uses), and the re-check rule (an inspector who already attested on a milestone can't be assigned its re-check). A failing `get_parties` aborts `assign`. Added `get_assignment(target, milestone_id, inspector) -> Option<Assignment>`.
 14. Specified the submission rules for `submit_attestation`: the order of checks (a suspended inspector can't submit even on an existing assignment), effects before the external `on_attestation` call, and atomicity (a failing callback reverts the whole submission). `jobs_done` is incremented for any verdict. The read functions `get_attestation` and `get_milestone_attestations` extend their entry's TTL. A re-check by an inspector who holds a live normal assignment on the milestone gets `AlreadyAssigned`.
@@ -977,32 +998,37 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 24. **Ready timeout**, to protect contractors after they've done the work: `Config` gains `ready_timeout` (mainnet 1\_209\_600, 14 days) and `Milestone` gains `ready_at`. `refund` from Ready succeeds only once `now >= ready_at + ready_timeout`, else `DelayNotElapsed`. A failed re-check restarts the timeout. New invariant I-11.
 25. Token transfers use `try_transfer`; any failure is reported as new error 16 `TransferFailed` instead of the token's own error code (which collided with the escrow's codes). A release the payee can't receive fails with `TransferFailed` and leaves the milestone Approved; a payee change is the recovery path.
 26. `init` rejects a zero `payee_delay` or `ready_timeout` with new error 17 `InvalidConfig`. Schedule limits in `vikaproof-shared::limits`: `MAX_CHALLENGE_WINDOW` (30 days) and `MAX_REQUIRED_PASSES` (5), else `InvalidMilestone`, and `MAX_MILESTONES` (64), else new error 18 `TooManyMilestones`.
+27. Specified `add_milestones`: owner auth, ids continuing from the current count, the same input checks and limits as `init` (`MAX_MILESTONES` across the whole project, with checked addition), `EmptyInput` for an empty list, `milestones_added { first_id, count }`. `init` also rejects `payee_delay` or `ready_timeout` above `MAX_DELAY` (30 days).
+28. **Payee changes after funding:** from Ready onwards, `propose_payee` needs the current payee's signature as well as the owner's, to protect contractors after they've done the work (the same reason as the Ready timeout). `execute_payee` is open to anyone after the delay (v0.1: owner), only while the milestone holds money, and fails with new error 19 `PayeeConsentRequired` for an owner-only change proposed in Funded once the milestone is Ready or later. A new proposal replaces the old one and restarts the delay. I-7 updated.
+29. **Interface change:** `cancel_payee(id, by)` gains `by`. The owner can always cancel; the current payee can cancel from Ready onwards. Anyone else gets `Unauthorized` (code 2), which the escrow now returns. `payee_cancelled` gains `by`.
+30. The pending payee change is stored inside `Milestone` (`pending_payee: PayeeChange`), replacing `DataKey::PendingPayee(u32)`; `PendingPayee` gains `payee_consented`. `refund` and `release` clear it without a separate event. `get_parties` includes pending payees.
 
 **Project Factory**
 
-27. `init` requires governance auth.
-28. Added the global pause: `DataKey::Paused`, `pause()`, `unpause()` (governance) and `is_paused() -> bool`. `create_project` fails with `Paused` while paused.
-29. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
-30. Added errors (codes 1–7) and events with data (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
-31. `payee_delay` is not set per project. The Factory stores `DataKey::PayeeDelay`, set by a new `init` parameter and changed by governance with `set_payee_delay(seconds)` (event `payee_delay_set`). New projects copy it into their `Config`; existing projects keep theirs. Testnet can use short values; mainnet uses 172\_800.
-32. Added `ReadyTimeout` the same way as `PayeeDelay`: a `DataKey::ReadyTimeout`, an `init` parameter, `set_ready_timeout(seconds)` (governance, event `ready_timeout_set`), and a copy into each new escrow's `Config`. Mainnet uses 1\_209\_600 (14 days).
-33. Added a token allowlist: `DataKey::AllowedToken(Address)`, managed by governance with `set_token_allowed(token, allowed)` (event `token_allowed`). `create_project` fails with new error 8 `TokenNotAllowed` for any other token. v0 allows only the USDC Stellar Asset Contract. This blocks malicious tokens such as re-entrancy or fee-on-transfer tokens.
-34. Added `version()` to the function table.
+31. `init` requires governance auth.
+32. Added the global pause: `DataKey::Paused`, `pause()`, `unpause()` (governance) and `is_paused() -> bool`. `create_project` fails with `Paused` while paused.
+33. `create_project` reads the site through `SiteReader::get_grade`: missing → `SiteNotFound`, Rejected → `SiteRejected`. It calls the escrow through `EscrowInit`.
+34. Added errors (codes 1–7) and events with data (`project_created`, `paused`, `unpaused`, `escrow_wasm_set`).
+35. `payee_delay` is not set per project. The Factory stores `DataKey::PayeeDelay`, set by a new `init` parameter and changed by governance with `set_payee_delay(seconds)` (event `payee_delay_set`). New projects copy it into their `Config`; existing projects keep theirs. Testnet can use short values; mainnet uses 172\_800.
+36. Added `ReadyTimeout` the same way as `PayeeDelay`: a `DataKey::ReadyTimeout`, an `init` parameter, `set_ready_timeout(seconds)` (governance, event `ready_timeout_set`), and a copy into each new escrow's `Config`. Mainnet uses 1\_209\_600 (14 days).
+37. `init`, `set_payee_delay` and `set_ready_timeout` reject 0 and anything above 30 days with new error 9 `InvalidConfig`, so a bad value fails at the Factory rather than in every new escrow's `init`.
+38. Added a token allowlist: `DataKey::AllowedToken(Address)`, managed by governance with `set_token_allowed(token, allowed)` (event `token_allowed`). `create_project` fails with new error 8 `TokenNotAllowed` for any other token. v0 allows only the USDC Stellar Asset Contract. This blocks malicious tokens such as re-entrancy or fee-on-transfer tokens.
+39. Added `version()` to the function table.
 
 **Site Registry**
 
-35. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and events with data.
-36. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
-37. Specified `on_attestation`: registry auth only. It records the attestation ID and verdict while the site is Pending, and emits `site_attested` either way, with `recorded` saying whether it was stored.
-38. `Site.attestation_ids: Vec<u64>` is replaced by `attestations: Vec<SiteAttestation>` (`id`, `verdict`), filled by `on_attestation`. `record_grade` requires every ID passed to already be recorded on the site (v0.1 checked that it existed in the Attestation Registry). Grading `Approved` or `ApprovedWithRisk` needs at least one passed ID with verdict `Pass` (new error 8 `NoPassingAttestation`). The Site Registry no longer reads the Attestation Registry, so there is no `AttestationReader` interface and `Attestation` is local to the registry.
-39. Added `set_operator(new)` (governance), `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
+40. Added `init(governance, operator, registry)` (governance auth), the `DataKey` enum, errors (codes 1–7) and events with data.
+41. **Bug fix:** v0.1 sent site attestations with `milestone_id = 0`, which didn't identify the site. Each site now has an `index`, assigned at registration and looked up through `SiteByIndex`, and attestations use it as `milestone_id`.
+42. Specified `on_attestation`: registry auth only. It records the attestation ID and verdict while the site is Pending, and emits `site_attested` either way, with `recorded` saying whether it was stored.
+43. `Site.attestation_ids: Vec<u64>` is replaced by `attestations: Vec<SiteAttestation>` (`id`, `verdict`), filled by `on_attestation`. `record_grade` requires every ID passed to already be recorded on the site (v0.1 checked that it existed in the Attestation Registry). Grading `Approved` or `ApprovedWithRisk` needs at least one passed ID with verdict `Pass` (new error 8 `NoPassingAttestation`). The Site Registry no longer reads the Attestation Registry, so there is no `AttestationReader` interface and `Attestation` is local to the registry.
+44. Added `set_operator(new)` (governance), `get_parties(milestone_id)`, `get_grade(site_id) -> Option<Grade>` and `version()`.
 
 **Governance, build and repository**
 
-40. The timelock is marked *planned, not yet specified in detail*. `set_escrow_wasm` is governance-only until the timelock is specified.
-41. The toolchain requires `wasm32v1-none` and Stellar CLI v30 or later. The deploy script uses concrete Wasm paths, signs `init` calls as governance, passes a short testnet `payee_delay`, and allowlists the USDC Stellar Asset Contract.
-42. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
-43. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
+45. The timelock is marked *planned, not yet specified in detail*. `set_escrow_wasm` is governance-only until the timelock is specified.
+46. The toolchain requires `wasm32v1-none` and Stellar CLI v30 or later. The deploy script uses concrete Wasm paths, signs `init` calls as governance, passes a short testnet `payee_delay`, and allowlists the USDC Stellar Asset Contract.
+47. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
+48. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
 
 ## Sources
 
