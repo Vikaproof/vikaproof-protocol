@@ -17,7 +17,9 @@ mod test;
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
 use vikaproof_shared::interfaces::ProjectIndexClient;
-use vikaproof_shared::limits::{MAX_CHALLENGE_WINDOW, MAX_MILESTONES, MAX_REQUIRED_PASSES};
+use vikaproof_shared::limits::{
+    MAX_CHALLENGE_WINDOW, MAX_DELAY, MAX_MILESTONES, MAX_REQUIRED_PASSES,
+};
 use vikaproof_shared::ttl::bump_instance;
 
 use events::{
@@ -34,8 +36,8 @@ pub struct ProjectEscrow;
 #[contractimpl]
 impl ProjectEscrow {
     /// Stores config and the schedule; every milestone starts in Draft. Requires
-    /// `config.factory.require_auth()`, once. `payee_delay` and `ready_timeout` must be
-    /// positive, and the schedule must have 1 to `MAX_MILESTONES` valid inputs.
+    /// `config.factory.require_auth()`, once. `payee_delay` and `ready_timeout` must be in
+    /// `1..=MAX_DELAY`, and the schedule must have 1 to `MAX_MILESTONES` valid inputs.
     /// Implements `EscrowInit`.
     /// See spec "Project Escrow > Functions".
     pub fn init(env: Env, config: Config, milestones: Vec<MilestoneInput>) -> Result<(), Error> {
@@ -44,42 +46,21 @@ impl ProjectEscrow {
             return Err(Error::AlreadyInitialized);
         }
         config.factory.require_auth();
-        if config.payee_delay == 0 || config.ready_timeout == 0 {
+        let delays = 1..=MAX_DELAY;
+        if !delays.contains(&config.payee_delay) || !delays.contains(&config.ready_timeout) {
             return Err(Error::InvalidConfig);
         }
-        if milestones.is_empty() {
-            return Err(Error::EmptyInput);
-        }
-        if milestones.len() > MAX_MILESTONES {
-            return Err(Error::TooManyMilestones);
-        }
-        for input in milestones.iter() {
-            validate_input(&env, &input)?;
-        }
-
         storage::set_config(&env, &config);
-        let mut count: u32 = 0;
-        for input in milestones.iter() {
-            let milestone = Milestone {
-                input,
-                state: State::Draft,
-                passed_by: Vec::new(&env),
-                review_started_at: 0,
-                ready_at: 0,
-            };
-            storage::set_milestone(&env, count, &milestone);
-            count = count.checked_add(1).ok_or(Error::Overflow)?;
-        }
-        storage::set_milestone_count(&env, count);
-
-        MilestonesAdded { first_id: 0, count }.publish(&env);
-        Ok(())
+        append_milestones(&env, &milestones)
     }
 
-    /// Appends milestones in Draft (BOQ revisions). Owner auth.
-    /// See spec "Project Escrow > Functions".
+    /// Appends milestones in Draft (BOQ revisions), with ids continuing from the current
+    /// count. Owner auth. Same input checks as `init`, with `MAX_MILESTONES` counted across
+    /// the whole project. See spec "Project Escrow > Functions".
     pub fn add_milestones(env: Env, inputs: Vec<MilestoneInput>) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        append_milestones(&env, &inputs)
     }
 
     /// Draft -> Cancelled. Owner auth. See spec "Project Escrow > Functions".
@@ -514,6 +495,44 @@ fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
     } else {
         events::Unpaused { by }.publish(env);
     }
+    Ok(())
+}
+
+/// Validates and stores `inputs` as Draft milestones after the existing ones, then emits
+/// `milestones_added`. Fails with `EmptyInput` for an empty list and `TooManyMilestones` if
+/// the project would exceed `MAX_MILESTONES`; nothing is written if any input is invalid.
+fn append_milestones(env: &Env, inputs: &Vec<MilestoneInput>) -> Result<(), Error> {
+    if inputs.is_empty() {
+        return Err(Error::EmptyInput);
+    }
+    let first_id = storage::milestone_count(env);
+    let total = first_id
+        .checked_add(inputs.len())
+        .ok_or(Error::TooManyMilestones)?;
+    if total > MAX_MILESTONES {
+        return Err(Error::TooManyMilestones);
+    }
+    for input in inputs.iter() {
+        validate_input(env, &input)?;
+    }
+
+    for (id, input) in (first_id..total).zip(inputs.iter()) {
+        let milestone = Milestone {
+            input,
+            state: State::Draft,
+            passed_by: Vec::new(env),
+            review_started_at: 0,
+            ready_at: 0,
+        };
+        storage::set_milestone(env, id, &milestone);
+    }
+    storage::set_milestone_count(env, total);
+
+    MilestonesAdded {
+        first_id,
+        count: inputs.len(),
+    }
+    .publish(env);
     Ok(())
 }
 

@@ -26,7 +26,7 @@ pub enum Error {
     InvalidMilestone = 15,
     /// A token transfer in `fund`, `refund` or `release` failed.
     TransferFailed = 16,
-    /// `payee_delay` or `ready_timeout` is zero.
+    /// `payee_delay` or `ready_timeout` is zero or above `MAX_DELAY`.
     InvalidConfig = 17,
     /// The schedule would exceed `MAX_MILESTONES`.
     TooManyMilestones = 18,
