@@ -1740,6 +1740,7 @@ dependencies = [
 name = "site-registry"
 version = "0.1.0"
 dependencies = [
+ "attestation-registry",
  "soroban-sdk",
  "vikaproof-shared",
 ]
