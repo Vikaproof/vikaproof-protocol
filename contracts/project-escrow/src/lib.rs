@@ -11,9 +11,15 @@ pub mod storage;
 pub mod types;
 
 #[cfg(test)]
+mod mocks;
+#[cfg(test)]
 mod test;
 
-use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
+use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
+use vikaproof_shared::interfaces::ProjectIndexClient;
+use vikaproof_shared::ttl::bump_instance;
+
+use events::{Funded, MilestoneCancelled, MilestonesAdded, PayeeChanged, Refunded};
 
 pub use errors::Error;
 pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
@@ -27,7 +33,34 @@ impl ProjectEscrow {
     /// `config.factory.require_auth()`, once. Implements `EscrowInit`.
     /// See spec "Project Escrow > Functions".
     pub fn init(env: Env, config: Config, milestones: Vec<MilestoneInput>) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        if storage::is_initialized(&env) {
+            return Err(Error::AlreadyInitialized);
+        }
+        config.factory.require_auth();
+        if milestones.is_empty() {
+            return Err(Error::EmptyInput);
+        }
+        for input in milestones.iter() {
+            validate_input(&env, &input)?;
+        }
+
+        storage::set_config(&env, &config);
+        let mut count: u32 = 0;
+        for input in milestones.iter() {
+            let milestone = Milestone {
+                input,
+                state: State::Draft,
+                passed_by: Vec::new(&env),
+                review_started_at: 0,
+            };
+            storage::set_milestone(&env, count, &milestone);
+            count = count.checked_add(1).ok_or(Error::Overflow)?;
+        }
+        storage::set_milestone_count(&env, count);
+
+        MilestonesAdded { first_id: 0, count }.publish(&env);
+        Ok(())
     }
 
     /// Appends milestones in Draft (BOQ revisions). Owner auth.
@@ -38,25 +71,80 @@ impl ProjectEscrow {
 
     /// Draft -> Cancelled. Owner auth. See spec "Project Escrow > Functions".
     pub fn cancel_milestone(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::Draft {
+            return Err(Error::WrongState);
+        }
+        milestone.state = State::Cancelled;
+        storage::set_milestone(&env, id, &milestone);
+
+        MilestoneCancelled { id }.publish(&env);
+        Ok(())
     }
 
-    /// Replaces payee and payout reference at once while in Draft. Owner auth.
-    /// See spec "Project Escrow > Functions".
+    /// Replaces payee and payout reference at once while in Draft. Owner auth. The payee
+    /// can't be the escrow itself. See spec "Project Escrow > Functions".
     pub fn set_payee(
         env: Env,
         id: u32,
         payee: Address,
         payout_ref: BytesN<32>,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::Draft {
+            return Err(Error::WrongState);
+        }
+        validate_payee(&env, &payee)?;
+        milestone.input.payee = payee.clone();
+        milestone.input.payout_ref = payout_ref;
+        storage::set_milestone(&env, id, &milestone);
+
+        PayeeChanged { id, payee }.publish(&env);
+        Ok(())
     }
 
     /// Pulls the exact total from the owner; each milestone Draft -> Funded. Owner auth.
-    /// Fails with `Paused` if this escrow or the Factory is paused.
+    /// Fails with `Paused` if this escrow or the Factory is paused. A repeated id fails with
+    /// `WrongState`, and any error reverts the whole call.
     /// See spec "Project Escrow > Functions".
     pub fn fund(env: Env, ids: Vec<u32>) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        config.owner.require_auth();
+        // A read-only precondition on the trusted Factory, not an interaction.
+        if config.paused || ProjectIndexClient::new(&env, &config.factory).is_paused() {
+            return Err(Error::Paused);
+        }
+        if ids.is_empty() {
+            return Err(Error::EmptyInput);
+        }
+
+        // Each milestone is written before the next id is read, so a repeated id sees
+        // Funded and fails instead of being charged twice.
+        let mut total: i128 = 0;
+        for id in ids.iter() {
+            let mut milestone = storage::milestone(&env, id)?;
+            if milestone.state != State::Draft {
+                return Err(Error::WrongState);
+            }
+            total = total
+                .checked_add(milestone.input.amount)
+                .ok_or(Error::Overflow)?;
+            milestone.state = State::Funded;
+            storage::set_milestone(&env, id, &milestone);
+        }
+
+        Funded { ids, total }.publish(&env);
+        TokenClient::new(&env, &config.token).transfer(
+            &config.owner,
+            env.current_contract_address(),
+            &total,
+        );
+        Ok(())
     }
 
     /// Funded -> Ready. Milestone's ready signer auth.
@@ -96,9 +184,37 @@ impl ProjectEscrow {
     }
 
     /// Transfers amounts back to the owner from Funded or Ready. Owner auth. Works while
-    /// paused. See spec "Project Escrow > Functions".
+    /// paused. A repeated id fails with `WrongState`, and any error reverts the whole call.
+    /// See spec "Project Escrow > Functions".
     pub fn refund(env: Env, ids: Vec<u32>) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        config.owner.require_auth();
+        if ids.is_empty() {
+            return Err(Error::EmptyInput);
+        }
+
+        // Pays the recorded milestone amounts, never the token balance.
+        let mut total: i128 = 0;
+        for id in ids.iter() {
+            let mut milestone = storage::milestone(&env, id)?;
+            if !is_refundable(milestone.state) {
+                return Err(Error::WrongState);
+            }
+            total = total
+                .checked_add(milestone.input.amount)
+                .ok_or(Error::Overflow)?;
+            milestone.state = State::Refunded;
+            storage::set_milestone(&env, id, &milestone);
+        }
+
+        Refunded { ids, total }.publish(&env);
+        TokenClient::new(&env, &config.token).transfer(
+            &env.current_contract_address(),
+            &config.owner,
+            &total,
+        );
+        Ok(())
     }
 
     /// Stores a pending payee change with `effective_at = now + payee_delay`. Owner auth.
@@ -127,24 +243,27 @@ impl ProjectEscrow {
     /// Blocks `fund` and `release`. Governance auth.
     /// See spec "Project Escrow > Functions" and "Governance > Pause".
     pub fn pause(env: Env) -> Result<(), Error> {
-        todo!()
+        set_paused(&env, true)
     }
 
     /// Allows `fund` and `release`. Governance auth.
     /// See spec "Project Escrow > Functions" and "Governance > Pause".
     pub fn unpause(env: Env) -> Result<(), Error> {
-        todo!()
+        set_paused(&env, false)
     }
 
     /// Fails with `NotInitialized` if config is missing. See spec "Project Escrow > Functions".
     pub fn get_config(env: Env) -> Result<Config, Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)
     }
 
     /// Fails with `NotInitialized` if config is missing.
     /// See spec "Project Escrow > Functions".
     pub fn get_milestone(env: Env, id: u32) -> Result<Milestone, Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?;
+        storage::milestone(&env, id)
     }
 
     /// Fails with `NotInitialized` if config is missing.
@@ -164,4 +283,47 @@ impl ProjectEscrow {
     pub fn version(_env: Env) -> u32 {
         1
     }
+}
+
+/// States a milestone can be refunded from. See spec "Project Escrow > Functions".
+fn is_refundable(state: State) -> bool {
+    matches!(state, State::Funded | State::Ready)
+}
+
+/// Sets this escrow's own pause flag. Governance auth. Setting the current value again is
+/// allowed and still emits the event. Moves no tokens (I-6).
+fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
+    bump_instance(env);
+    let mut config = storage::config(env)?;
+    config.governance.require_auth();
+    config.paused = paused;
+    storage::set_config(env, &config);
+
+    let by = config.governance;
+    if paused {
+        events::Paused { by }.publish(env);
+    } else {
+        events::Unpaused { by }.publish(env);
+    }
+    Ok(())
+}
+
+/// Rejects a non-positive amount (`InvalidAmount`), a zero `required_passes` or
+/// `challenge_window`, or a payee that is the escrow itself (`InvalidMilestone`).
+fn validate_input(env: &Env, input: &MilestoneInput) -> Result<(), Error> {
+    if input.amount <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+    if input.required_passes == 0 || input.challenge_window == 0 {
+        return Err(Error::InvalidMilestone);
+    }
+    validate_payee(env, &input.payee)
+}
+
+/// The escrow can never be a milestone's payee.
+fn validate_payee(env: &Env, payee: &Address) -> Result<(), Error> {
+    if *payee == env.current_contract_address() {
+        return Err(Error::InvalidMilestone);
+    }
+    Ok(())
 }

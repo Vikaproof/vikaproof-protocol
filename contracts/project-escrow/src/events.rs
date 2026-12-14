@@ -1,11 +1,11 @@
 //! Event names. Topics are `(CONTRACT_TAG, <name>)`.
 //! See spec "Project Escrow > Events" and `vikaproof_shared::events`.
 
+use soroban_sdk::{contractevent, Address, Vec};
+
 pub use vikaproof_shared::events::TAG_ESCROW as CONTRACT_TAG;
 
-/// Data: first_id, count
 pub const MILESTONES_ADDED: &str = "milestones_added";
-/// Data: ids, total
 pub const FUNDED: &str = "funded";
 /// Data: id, ready_signer
 pub const READY: &str = "ready";
@@ -19,15 +19,58 @@ pub const APPROVED: &str = "approved";
 pub const CHALLENGED: &str = "challenged";
 /// Data: id, payee, amount, payout_ref
 pub const RELEASED: &str = "released";
-/// Data: ids, total
 pub const REFUNDED: &str = "refunded";
 /// Data: id, payee, effective_at
 pub const PAYEE_PROPOSED: &str = "payee_proposed";
-/// Data: id, payee
 pub const PAYEE_CHANGED: &str = "payee_changed";
 /// Data: id, payee
 pub const PAYEE_CANCELLED: &str = "payee_cancelled";
-/// Data: by
 pub const PAUSED: &str = "paused";
-/// Data: by
 pub const UNPAUSED: &str = "unpaused";
+pub const MILESTONE_CANCELLED: &str = "milestone_cancelled";
+
+#[contractevent(topics = ["escrow", "milestones_added"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestonesAdded {
+    pub first_id: u32,
+    pub count: u32,
+}
+
+#[contractevent(topics = ["escrow", "milestone_cancelled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestoneCancelled {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["escrow", "payee_changed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayeeChanged {
+    pub id: u32,
+    pub payee: Address,
+}
+
+#[contractevent(topics = ["escrow", "paused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Paused {
+    pub by: Address,
+}
+
+#[contractevent(topics = ["escrow", "unpaused"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unpaused {
+    pub by: Address,
+}
+
+#[contractevent(topics = ["escrow", "funded"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Funded {
+    pub ids: Vec<u32>,
+    pub total: i128,
+}
+
+#[contractevent(topics = ["escrow", "refunded"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Refunded {
+    pub ids: Vec<u32>,
+    pub total: i128,
+}

@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Attestation Registry: `init`, `set_operator` and `get_config` (with `RegistryConfig`), and the inspector registry (`register_inspector`, `set_inspector_active`, `get_inspector`). Typed `initialized`, `operator_set`, `inspector_registered` and `inspector_status` events, TTL extension on every access, and tests for auth, every error, events and TTL.
 - Attestation Registry: `assign` with target, inspector, conflict-of-interest, re-check and expiry checks, the typed `assigned` event, and `get_assignment`. Test-only mock Factory and target contracts.
 - Attestation Registry: `submit_attestation` (ordered checks including a submit-time conflict-of-interest check, effects before the target callback, atomic revert if the callback fails, `jobs_done` for any verdict), the typed `attested` event, `get_attestation`, `get_milestone_attestations` and error 15 `Overflow`. The registry is complete for v0.
+- Project Escrow: `init` (Factory auth, milestone input validation), `get_config`, `get_milestone`, Draft editing (`set_payee`, `cancel_milestone`), `pause`/`unpause`, `fund` and `refund`, with typed events, errors 14 `Overflow` and 15 `InvalidMilestone`, and tests against a real Stellar Asset Contract that check balance conservation after every money-moving call.
 
 ### Changed
 

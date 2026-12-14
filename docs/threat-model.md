@@ -36,14 +36,14 @@ This document will grow into the threat model handed to auditors, extended with 
 | T-3 | Inspector attests on their own project or site | Conflict check against `get_parties(milestone_id)` at assignment and again at submission (parties can change after assignment) | I-8 | `inspector_who_became_a_party_cannot_submit`, `assign_party_fails_with_conflict_of_interest` |
 | T-4 | Release before the window closes | Timestamp check in `release`; tested at the exact boundary | I-5 | TODO |
 | T-5 | Payee swapped at release time | Payee read from storage only; changes after funding go through the owner-signed delay | I-1, I-7 | TODO |
-| T-6 | Re-entrancy through the token | State updated before `token.transfer`; only allowlisted tokens accepted (T-14) | I-2, I-3 | TODO |
-| T-7 | Funds stuck forever | Refund path for every funded state before review; refunds work while paused | I-10 | TODO |
+| T-6 | Re-entrancy through the token | State updated before `token.transfer`; only allowlisted tokens accepted (T-14); Soroban forbids contract re-entry. The ordering can't be observed by a test (moving the write after the transfer passes every test), so it is enforced by review | I-2, I-3 | Ordering: review only. Repeated ids: `fund_with_repeated_id_fails_and_charges_nothing`, `refund_with_repeated_id_fails_and_pays_nothing` |
+| T-7 | Funds stuck forever | Refund path for every funded state before review; refunds work while paused | I-10 | `refund_works_while_escrow_and_factory_are_paused`, `refund_from_ready_succeeds` |
 | T-8 | State archived mid-project | Bump-on-access plus a keeper; archived entries are restorable | — | TODO |
-| T-9 | Front-run initialisation | Governance signature required inside `init` (Factory signature for escrows) | — | TODO |
+| T-9 | Front-run initialisation | Governance signature required inside `init` (Factory signature for escrows) | — | Escrow: `init_fails_when_wrong_address_signs`, `init_is_authorised_by_factory_only`. Registry: `init_fails_when_wrong_address_signs` |
 | T-10 | Malicious upgrade | Escrow immutable; other contracts behind a 7-day timelock (timelock planned, see spec) | I-6 | TODO |
 | T-11 | Attestation credited to the wrong site | Site checks use the site's unique `index` as `milestone_id`, not a constant | — | TODO |
 | T-12 | Project created on rejected or unknown land | Factory calls `SiteReader::get_grade`; missing → `SiteNotFound`, Rejected → `SiteRejected` | — | TODO |
-| T-13 | Funding or release during an incident | Escrow checks its own `paused` flag and `factory.is_paused()` in `fund` and `release` | I-10 | TODO |
+| T-13 | Funding or release during an incident | Escrow checks its own `paused` flag and `factory.is_paused()` in `fund` and `release` | I-10 | `escrow_pause_blocks_fund`, `factory_pause_blocks_fund` (release: PR 2) |
 | T-14 | Malicious or non-standard token: re-entrancy through transfer hooks, fee-on-transfer (escrow receives less than the milestone amount), or arbitrary code | Factory token allowlist managed by governance; `create_project` fails with `TokenNotAllowed` for anything else. v0 allows only the USDC Stellar Asset Contract | I-2, I-3 | TODO |
 
 ## Known gaps and open items
