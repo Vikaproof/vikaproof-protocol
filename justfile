@@ -6,11 +6,11 @@ default:
 build:
     stellar contract build
 
-# Run unit and integration tests
-test:
+# Run unit and integration tests (builds Wasm first; the Factory tests deploy the escrow Wasm)
+test: build
     cargo test --workspace
 
-# Measure the conflict-of-interest check at the milestone limit against mainnet limits (builds Wasm first)
+# Measure the costliest calls against mainnet limits (builds Wasm first)
 cost: build
     cargo test -p integration-tests -- --ignored --nocapture --test-threads=1
 
