@@ -12,6 +12,8 @@ rust-version = "1.91"
 [workspace.dependencies]
 soroban-sdk = "=30.0.0"
 vikaproof-shared = { path = "contracts/shared" }
+# Test-only: randomised invariant tests.
+proptest = { version = "1.5", default-features = false, features = ["std"] }
 
 [profile.release]
 opt-level = "z"

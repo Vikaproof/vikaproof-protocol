@@ -715,7 +715,7 @@ The protocol is ready when every invariant below is checked by automated tests, 
 | --- | --- | --- |
 | Unit | Every function: happy path, every error code, every wrong-state call, every unauthorized caller | `soroban-sdk` test utilities, `mock_all_auths` only where auth isn't the subject |
 | Auth | Each function rejects every address except the intended one | Explicit auth mocks per address, checking the recorded auth tree |
-| State machine | Random sequences of calls across many milestones; I-1 to I-10 checked after every step | Property-based testing (for example `proptest`) |
+| State machine | Random sequences of up to 40 actions across every escrow function, with right and wrong signers, an owner who is also a payee, blocked payees, direct token transfers, both pauses and time jumps to one second either side of every window and delay. After every step the contract must match a reference model exactly (the result of each call, every milestone, every balance, `get_parties`, the pause flag), a failed call must change nothing and emit nothing, and I-1 to I-7 and I-9 to I-11 are checked (I-8's conflict check itself is covered by the registry tests; the escrow side, `get_parties`, is compared with the model). At the end of each sequence every milestone holding money is driven to a final state and the escrow must hold only direct transfers, apart from the documented gap of a payee who has disappeared | `proptest`, `contracts/project-escrow/src/invariants.rs`: 256 cases in `just test` and CI, `just fuzz` for 5,000; failures are saved in `proptest-regressions/` and re-run first |
 | Time | Windows and delays at exactly the boundary, one second before, one second after | Ledger timestamp manipulation in tests |
 | Integration | Factory, escrow, registry and site registry together, with a real token contract | Integration test crate in the workspace |
 | Testnet | The full flow with passkey accounts, the relayer and a mock partner | Scripts in `scripts/e2e` |
@@ -1029,6 +1029,7 @@ v0.2 resolves the gaps found while scaffolding the contracts. From v0.2, `docs/s
 46. The toolchain requires `wasm32v1-none` and Stellar CLI v30 or later. The deploy script uses concrete Wasm paths, signs `init` calls as governance, passes a short testnet `payee_delay`, and allowlists the USDC Stellar Asset Contract.
 47. Repository paths: `sdk/` at the repo root instead of `packages/sdk`, plus `deployments/`. The docs site moves to a separate repo later.
 48. Open question on Trustless Work resolved: build our own Project Escrow (ADR 0001).
+49. The test plan's state-machine layer is specified: randomised sequences compared with a reference model after every step, plus a liveness check that every milestone holding money can settle (the documented exception is a payee who has disappeared).
 
 ## Sources
 
