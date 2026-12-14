@@ -1,7 +1,9 @@
 //! Event names. Topics are `(CONTRACT_TAG, <name>)`.
 //! See spec "Project Escrow > Events" and `vikaproof_shared::events`.
 
-use soroban_sdk::{contractevent, Address, Vec};
+use soroban_sdk::{contractevent, Address, BytesN, Vec};
+
+use crate::types::Verdict;
 
 pub use vikaproof_shared::events::TAG_ESCROW as CONTRACT_TAG;
 
@@ -28,6 +30,8 @@ pub const PAYEE_CANCELLED: &str = "payee_cancelled";
 pub const PAUSED: &str = "paused";
 pub const UNPAUSED: &str = "unpaused";
 pub const MILESTONE_CANCELLED: &str = "milestone_cancelled";
+/// Data: id, attestation_id
+pub const REVIEW_RESET: &str = "review_reset";
 
 #[contractevent(topics = ["escrow", "milestones_added"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -73,4 +77,59 @@ pub struct Funded {
 pub struct Refunded {
     pub ids: Vec<u32>,
     pub total: i128,
+}
+
+#[contractevent(topics = ["escrow", "ready"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Ready {
+    pub id: u32,
+    pub ready_signer: Address,
+}
+
+#[contractevent(topics = ["escrow", "attestation_counted"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttestationCounted {
+    pub id: u32,
+    pub attestation_id: u64,
+    pub verdict: Verdict,
+    /// `passed_by.len()` after this attestation.
+    pub passes: u32,
+}
+
+#[contractevent(topics = ["escrow", "review_started"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewStarted {
+    pub id: u32,
+    pub window_ends_at: u64,
+}
+
+/// A failed re-check sent the milestone back to Ready.
+#[contractevent(topics = ["escrow", "review_reset"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewReset {
+    pub id: u32,
+    pub attestation_id: u64,
+}
+
+#[contractevent(topics = ["escrow", "approved"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Approved {
+    pub id: u32,
+    pub early: bool,
+}
+
+#[contractevent(topics = ["escrow", "challenged"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Challenged {
+    pub id: u32,
+    pub reason_hash: BytesN<32>,
+}
+
+#[contractevent(topics = ["escrow", "released"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Released {
+    pub id: u32,
+    pub payee: Address,
+    pub amount: i128,
+    pub payout_ref: BytesN<32>,
 }

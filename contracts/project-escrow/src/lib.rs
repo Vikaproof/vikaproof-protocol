@@ -17,9 +17,13 @@ mod test;
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
 use vikaproof_shared::interfaces::ProjectIndexClient;
+use vikaproof_shared::limits::{MAX_CHALLENGE_WINDOW, MAX_MILESTONES, MAX_REQUIRED_PASSES};
 use vikaproof_shared::ttl::bump_instance;
 
-use events::{Funded, MilestoneCancelled, MilestonesAdded, PayeeChanged, Refunded};
+use events::{
+    Approved, AttestationCounted, Challenged, Funded, MilestoneCancelled, MilestonesAdded,
+    PayeeChanged, Ready, Refunded, Released, ReviewReset, ReviewStarted,
+};
 
 pub use errors::Error;
 pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
@@ -30,7 +34,9 @@ pub struct ProjectEscrow;
 #[contractimpl]
 impl ProjectEscrow {
     /// Stores config and the schedule; every milestone starts in Draft. Requires
-    /// `config.factory.require_auth()`, once. Implements `EscrowInit`.
+    /// `config.factory.require_auth()`, once. `payee_delay` and `ready_timeout` must be
+    /// positive, and the schedule must have 1 to `MAX_MILESTONES` valid inputs.
+    /// Implements `EscrowInit`.
     /// See spec "Project Escrow > Functions".
     pub fn init(env: Env, config: Config, milestones: Vec<MilestoneInput>) -> Result<(), Error> {
         bump_instance(&env);
@@ -38,8 +44,14 @@ impl ProjectEscrow {
             return Err(Error::AlreadyInitialized);
         }
         config.factory.require_auth();
+        if config.payee_delay == 0 || config.ready_timeout == 0 {
+            return Err(Error::InvalidConfig);
+        }
         if milestones.is_empty() {
             return Err(Error::EmptyInput);
+        }
+        if milestones.len() > MAX_MILESTONES {
+            return Err(Error::TooManyMilestones);
         }
         for input in milestones.iter() {
             validate_input(&env, &input)?;
@@ -53,6 +65,7 @@ impl ProjectEscrow {
                 state: State::Draft,
                 passed_by: Vec::new(&env),
                 review_started_at: 0,
+                ready_at: 0,
             };
             storage::set_milestone(&env, count, &milestone);
             count = count.checked_add(1).ok_or(Error::Overflow)?;
@@ -139,21 +152,36 @@ impl ProjectEscrow {
         }
 
         Funded { ids, total }.publish(&env);
-        TokenClient::new(&env, &config.token).transfer(
+        transfer(
+            &env,
+            &config.token,
             &config.owner,
-            env.current_contract_address(),
-            &total,
-        );
+            &env.current_contract_address(),
+            total,
+        )
+    }
+
+    /// Funded -> Ready, recording `ready_at`. Milestone's ready signer auth.
+    /// See spec "Project Escrow > Functions".
+    pub fn mark_ready(env: Env, id: u32) -> Result<(), Error> {
+        bump_instance(&env);
+        storage::config(&env)?;
+        let mut milestone = storage::milestone(&env, id)?;
+        let ready_signer = milestone.input.ready_signer.clone();
+        ready_signer.require_auth();
+        if milestone.state != State::Funded {
+            return Err(Error::WrongState);
+        }
+        milestone.state = State::Ready;
+        milestone.ready_at = env.ledger().timestamp();
+        storage::set_milestone(&env, id, &milestone);
+
+        Ready { id, ready_signer }.publish(&env);
         Ok(())
     }
 
-    /// Funded -> Ready. Milestone's ready signer auth.
-    /// See spec "Project Escrow > Functions".
-    pub fn mark_ready(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
-    }
-
-    /// Counts a verdict. Attestation Registry only. Implements `AttestationTarget`.
+    /// Counts a verdict in Ready, InReview or Challenged. Attestation Registry only.
+    /// Implements `AttestationTarget`.
     /// See spec "Project Escrow > Attestation rules in on_attestation".
     pub fn on_attestation(
         env: Env,
@@ -163,28 +191,141 @@ impl ProjectEscrow {
         verdict: Verdict,
         is_recheck: bool,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.registry.require_auth();
+        let id = milestone_id;
+        let mut milestone = storage::milestone(&env, id)?;
+        let now = env.ledger().timestamp();
+
+        let mut outcome = Outcome::Recorded;
+        match (milestone.state, verdict, is_recheck) {
+            (State::Ready, Verdict::Pass, _) => {
+                add_pass(&mut milestone, &inspector)?;
+                if milestone.passed_by.len() >= milestone.input.required_passes {
+                    milestone.state = State::InReview;
+                    milestone.review_started_at = now;
+                    outcome = Outcome::ReviewStarted;
+                }
+            }
+            (State::Ready, Verdict::Fail, _) => milestone.passed_by = Vec::new(&env),
+            (State::Ready, Verdict::Partial, _) => {}
+            (State::Challenged, Verdict::Pass, true) => {
+                add_pass(&mut milestone, &inspector)?;
+                milestone.state = State::Approved;
+                outcome = Outcome::Approved;
+            }
+            (State::InReview | State::Challenged, Verdict::Partial | Verdict::Fail, true) => {
+                milestone.state = State::Ready;
+                milestone.passed_by = Vec::new(&env);
+                milestone.review_started_at = 0;
+                milestone.ready_at = now;
+                outcome = Outcome::ReviewReset;
+            }
+            // A re-check Pass in InReview, or a late first inspection in InReview or
+            // Challenged: recorded by the registry and the event, nothing else.
+            (State::InReview | State::Challenged, _, _) => {}
+            _ => return Err(Error::WrongState),
+        }
+        storage::set_milestone(&env, id, &milestone);
+
+        AttestationCounted {
+            id,
+            attestation_id,
+            verdict,
+            passes: milestone.passed_by.len(),
+        }
+        .publish(&env);
+        match outcome {
+            Outcome::Recorded => {}
+            Outcome::ReviewStarted => ReviewStarted {
+                id,
+                window_ends_at: window_ends_at(&milestone),
+            }
+            .publish(&env),
+            Outcome::Approved => Approved { id, early: false }.publish(&env),
+            Outcome::ReviewReset => ReviewReset { id, attestation_id }.publish(&env),
+        }
+        Ok(())
     }
 
-    /// InReview -> Approved. Owner auth. See spec "Project Escrow > Functions".
+    /// InReview -> Approved, before or after the window closes. Owner auth.
+    /// See spec "Project Escrow > Functions".
     pub fn approve_early(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::InReview {
+            return Err(Error::WrongState);
+        }
+        milestone.state = State::Approved;
+        storage::set_milestone(&env, id, &milestone);
+
+        Approved { id, early: true }.publish(&env);
+        Ok(())
     }
 
-    /// InReview -> Challenged, before the window closes. Owner auth.
+    /// InReview -> Challenged while `now < window_ends_at`. Owner auth.
     /// See spec "Project Escrow > Functions".
     pub fn challenge(env: Env, id: u32, reason_hash: BytesN<32>) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        if milestone.state != State::InReview {
+            return Err(Error::WrongState);
+        }
+        if env.ledger().timestamp() >= window_ends_at(&milestone) {
+            return Err(Error::WindowClosed);
+        }
+        milestone.state = State::Challenged;
+        storage::set_milestone(&env, id, &milestone);
+
+        Challenged { id, reason_hash }.publish(&env);
+        Ok(())
     }
 
-    /// Transfers the amount to the current payee. Anyone. Fails with `Paused` if this
-    /// escrow or the Factory is paused. See spec "Project Escrow > Functions".
+    /// Transfers the recorded amount to the current payee, from Approved, or from InReview
+    /// once `now >= window_ends_at`. Anyone. Fails with `Paused` if this escrow or the
+    /// Factory is paused, and with `TransferFailed` (changing nothing) if the payee can't
+    /// receive the token. See spec "Project Escrow > Functions".
     pub fn release(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        // A read-only precondition on the trusted Factory, not an interaction.
+        if config.paused || ProjectIndexClient::new(&env, &config.factory).is_paused() {
+            return Err(Error::Paused);
+        }
+        let mut milestone = storage::milestone(&env, id)?;
+        match milestone.state {
+            State::Approved => {}
+            State::InReview => {
+                if env.ledger().timestamp() < window_ends_at(&milestone) {
+                    return Err(Error::WindowOpen);
+                }
+            }
+            _ => return Err(Error::WrongState),
+        }
+        milestone.state = State::Released;
+        storage::set_milestone(&env, id, &milestone);
+
+        let input = milestone.input;
+        Released {
+            id,
+            payee: input.payee.clone(),
+            amount: input.amount,
+            payout_ref: input.payout_ref,
+        }
+        .publish(&env);
+        transfer(
+            &env,
+            &config.token,
+            &env.current_contract_address(),
+            &input.payee,
+            input.amount,
+        )
     }
 
-    /// Transfers amounts back to the owner from Funded or Ready. Owner auth. Works while
-    /// paused. A repeated id fails with `WrongState`, and any error reverts the whole call.
+    /// Transfers amounts back to the owner from Funded, or from Ready once `ready_timeout`
+    /// has passed since `ready_at`. Owner auth. Works while paused. A repeated id fails with `WrongState`, and any error reverts the whole call.
     /// See spec "Project Escrow > Functions".
     pub fn refund(env: Env, ids: Vec<u32>) -> Result<(), Error> {
         bump_instance(&env);
@@ -198,9 +339,7 @@ impl ProjectEscrow {
         let mut total: i128 = 0;
         for id in ids.iter() {
             let mut milestone = storage::milestone(&env, id)?;
-            if !is_refundable(milestone.state) {
-                return Err(Error::WrongState);
-            }
+            check_refundable(&env, &config, &milestone)?;
             total = total
                 .checked_add(milestone.input.amount)
                 .ok_or(Error::Overflow)?;
@@ -209,12 +348,13 @@ impl ProjectEscrow {
         }
 
         Refunded { ids, total }.publish(&env);
-        TokenClient::new(&env, &config.token).transfer(
+        transfer(
+            &env,
+            &config.token,
             &env.current_contract_address(),
             &config.owner,
-            &total,
-        );
-        Ok(())
+            total,
+        )
     }
 
     /// Stores a pending payee change with `effective_at = now + payee_delay`. Owner auth.
@@ -276,7 +416,16 @@ impl ProjectEscrow {
     /// conflict check). Fails with `NotInitialized` if config is missing. Implements
     /// `AttestationTarget`. See spec "Project Escrow > Functions".
     pub fn get_parties(env: Env, milestone_id: u32) -> Result<Vec<Address>, Error> {
-        todo!()
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        let mut parties = Vec::new(&env);
+        push_unique(&mut parties, config.owner);
+        for id in 0..storage::milestone_count(&env) {
+            let input = storage::milestone(&env, id)?.input;
+            push_unique(&mut parties, input.payee);
+            push_unique(&mut parties, input.ready_signer);
+        }
+        Ok(parties)
     }
 
     /// See spec "Shared conventions".
@@ -285,9 +434,69 @@ impl ProjectEscrow {
     }
 }
 
-/// States a milestone can be refunded from. See spec "Project Escrow > Functions".
-fn is_refundable(state: State) -> bool {
-    matches!(state, State::Funded | State::Ready)
+/// What a counted attestation did to the milestone, for the follow-up event.
+enum Outcome {
+    Recorded,
+    ReviewStarted,
+    Approved,
+    ReviewReset,
+}
+
+/// The only place that decides whether a milestone can be refunded: Funded always, Ready
+/// only once `ready_timeout` has passed since `ready_at` (else `DelayNotElapsed`), so a
+/// contractor who has finished the work gets time for the inspection.
+/// See spec "Project Escrow > Ready timeout".
+fn check_refundable(env: &Env, config: &Config, milestone: &Milestone) -> Result<(), Error> {
+    match milestone.state {
+        State::Funded => Ok(()),
+        State::Ready => {
+            let refundable_at = milestone.ready_at.saturating_add(config.ready_timeout);
+            if env.ledger().timestamp() < refundable_at {
+                return Err(Error::DelayNotElapsed);
+            }
+            Ok(())
+        }
+        _ => Err(Error::WrongState),
+    }
+}
+
+/// Adds a passing inspector, rejecting one who has already passed this milestone.
+fn add_pass(milestone: &mut Milestone, inspector: &Address) -> Result<(), Error> {
+    if milestone.passed_by.contains(inspector) {
+        return Err(Error::DuplicateInspector);
+    }
+    milestone.passed_by.push_back(inspector.clone());
+    Ok(())
+}
+
+/// End of the challenge window. Can't saturate while `challenge_window` is capped at
+/// `MAX_CHALLENGE_WINDOW`.
+fn window_ends_at(milestone: &Milestone) -> u64 {
+    milestone
+        .review_started_at
+        .saturating_add(milestone.input.challenge_window)
+}
+
+fn push_unique(list: &mut Vec<Address>, addr: Address) {
+    if !list.contains(&addr) {
+        list.push_back(addr);
+    }
+}
+
+/// Moves `amount` of `token` and maps any failure to `TransferFailed`, so a token's own
+/// error code is never mistaken for one of the escrow's. The caller returns the error,
+/// which reverts every write and event made earlier in the call.
+fn transfer(
+    env: &Env,
+    token: &Address,
+    from: &Address,
+    to: &Address,
+    amount: i128,
+) -> Result<(), Error> {
+    match TokenClient::new(env, token).try_transfer(from, to, &amount) {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(Error::TransferFailed),
+    }
 }
 
 /// Sets this escrow's own pause flag. Governance auth. Setting the current value again is
@@ -308,13 +517,16 @@ fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// Rejects a non-positive amount (`InvalidAmount`), a zero `required_passes` or
-/// `challenge_window`, or a payee that is the escrow itself (`InvalidMilestone`).
+/// Rejects a non-positive amount (`InvalidAmount`), a `required_passes` outside
+/// `1..=MAX_REQUIRED_PASSES`, a `challenge_window` outside `1..=MAX_CHALLENGE_WINDOW`, or
+/// a payee that is the escrow itself (`InvalidMilestone`).
 fn validate_input(env: &Env, input: &MilestoneInput) -> Result<(), Error> {
     if input.amount <= 0 {
         return Err(Error::InvalidAmount);
     }
-    if input.required_passes == 0 || input.challenge_window == 0 {
+    if !(1..=MAX_REQUIRED_PASSES).contains(&input.required_passes)
+        || !(1..=MAX_CHALLENGE_WINDOW).contains(&input.challenge_window)
+    {
         return Err(Error::InvalidMilestone);
     }
     validate_payee(env, &input.payee)

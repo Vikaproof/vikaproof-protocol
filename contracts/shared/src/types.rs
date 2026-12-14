@@ -70,6 +70,9 @@ pub struct Config {
     pub site_id: BytesN<32>,
     /// Seconds, copied from the Factory's `PayeeDelay` at creation (mainnet: 172_800).
     pub payee_delay: u64,
+    /// Seconds a milestone must stay Ready before the owner may refund it, copied from the
+    /// Factory's `ReadyTimeout` at creation (mainnet: 1_209_600, 14 days).
+    pub ready_timeout: u64,
     pub paused: bool,
 }
 
