@@ -17,8 +17,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - Attestation Registry: `assign` with target, inspector, conflict-of-interest, re-check and expiry checks, the typed `assigned` event, and `get_assignment`. Test-only mock Factory and target contracts.
 - Attestation Registry: `submit_attestation` (ordered checks including a submit-time conflict-of-interest check, effects before the target callback, atomic revert if the callback fails, `jobs_done` for any verdict), the typed `attested` event, `get_attestation`, `get_milestone_attestations` and error 15 `Overflow`. The registry is complete for v0.
 - Project Escrow: `init` (Factory auth, milestone input validation), `get_config`, `get_milestone`, Draft editing (`set_payee`, `cancel_milestone`), `pause`/`unpause`, `fund` and `refund`, with typed events, errors 14 `Overflow` and 15 `InvalidMilestone`, and tests against a real Stellar Asset Contract that check balance conservation after every money-moving call.
+- Project Escrow: `mark_ready`, `on_attestation` (registry auth, distinct-inspector pass counting, re-checks in InReview and Challenged), `approve_early`, `challenge`, `release` and `get_parties`, the Ready refund timeout (`ready_timeout` in `Config`, `ready_at` on `Milestone`), schedule limits (`MAX_CHALLENGE_WINDOW`, `MAX_REQUIRED_PASSES`, `MAX_MILESTONES`), the `review_reset` event and errors 16 `TransferFailed`, 17 `InvalidConfig` and 18 `TooManyMilestones`. Project Factory stub: `ready_timeout` in `init` and `set_ready_timeout`.
 
 ### Changed
 
 - Attestation Registry: `escrow` renamed `target` in `assign`, `submit_attestation`, `get_milestone_attestations`, `Attestation` and the `assigned`/`attested` events (interface change).
+- Project Escrow: a failed token transfer in `fund` or `refund` now returns `TransferFailed` instead of the token's own error code.
 - Specification bumped to v0.2. See "Changes since v0.1" in `docs/spec.md`.
