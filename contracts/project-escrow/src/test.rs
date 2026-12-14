@@ -26,6 +26,7 @@ const A1: i128 = 4_000 * UNIT;
 const A2: i128 = 250 * UNIT;
 const OWNER_BALANCE: i128 = 10_000 * UNIT;
 const PAYEE_DELAY: u64 = 172_800;
+const READY_TIMEOUT: u64 = 1_209_600;
 const WINDOW: u64 = 259_200;
 
 /// States that hold money (spec I-3).
@@ -121,6 +122,7 @@ impl Setup<'_> {
             governance: self.governance.clone(),
             site_id: BytesN::from_array(&self.env, &[9u8; 32]),
             payee_delay: PAYEE_DELAY,
+            ready_timeout: READY_TIMEOUT,
             paused: false,
         }
     }

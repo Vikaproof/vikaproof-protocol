@@ -13,5 +13,7 @@ pub const UNPAUSED: &str = "unpaused";
 pub const ESCROW_WASM_SET: &str = "escrow_wasm_set";
 /// Data: seconds
 pub const PAYEE_DELAY_SET: &str = "payee_delay_set";
+/// Data: seconds
+pub const READY_TIMEOUT_SET: &str = "ready_timeout_set";
 /// Data: token, allowed
 pub const TOKEN_ALLOWED: &str = "token_allowed";
