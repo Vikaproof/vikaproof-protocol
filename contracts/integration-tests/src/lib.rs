@@ -6,6 +6,8 @@
 mod cost;
 #[cfg(test)]
 mod setup;
+#[cfg(test)]
+mod sites;
 
 #[cfg(test)]
 mod test;
