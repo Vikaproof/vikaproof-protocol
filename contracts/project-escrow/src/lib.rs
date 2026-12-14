@@ -268,7 +268,8 @@ impl ProjectEscrow {
     /// Transfers the recorded amount to the current payee, from Approved, or from InReview
     /// once `now >= window_ends_at`. Anyone. Fails with `Paused` if this escrow or the
     /// Factory is paused, and with `TransferFailed` (changing nothing) if the payee can't
-    /// receive the token. See spec "Project Escrow > Functions".
+    /// receive the token. Clears any pending payee change.
+    /// See spec "Project Escrow > Functions".
     pub fn release(env: Env, id: u32) -> Result<(), Error> {
         bump_instance(&env);
         let config = storage::config(&env)?;
@@ -287,6 +288,8 @@ impl ProjectEscrow {
             _ => return Err(Error::WrongState),
         }
         milestone.state = State::Released;
+        // A pending payee change ends with the milestone; no separate event.
+        milestone.pending_payee = PayeeChange::None;
         storage::set_milestone(&env, id, &milestone);
 
         let input = milestone.input;
@@ -307,7 +310,9 @@ impl ProjectEscrow {
     }
 
     /// Transfers amounts back to the owner from Funded, or from Ready once `ready_timeout`
-    /// has passed since `ready_at`. Owner auth. Works while paused. A repeated id fails with `WrongState`, and any error reverts the whole call.
+    /// has passed since `ready_at`, clearing any pending payee change. Owner auth. Works
+    /// while paused. A repeated id fails with `WrongState`, and any error reverts the
+    /// whole call.
     /// See spec "Project Escrow > Functions".
     pub fn refund(env: Env, ids: Vec<u32>) -> Result<(), Error> {
         bump_instance(&env);
@@ -326,6 +331,8 @@ impl ProjectEscrow {
                 .checked_add(milestone.input.amount)
                 .ok_or(Error::Overflow)?;
             milestone.state = State::Refunded;
+            // A pending payee change ends with the milestone; no separate event.
+            milestone.pending_payee = PayeeChange::None;
             storage::set_milestone(&env, id, &milestone);
         }
 
