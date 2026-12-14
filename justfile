@@ -14,6 +14,10 @@ test:
 cost: build
     cargo test -p integration-tests -- --ignored --nocapture --test-threads=1
 
+# Long run of the randomised escrow invariant tests (not run in CI)
+fuzz cases="5000":
+    PROPTEST_CASES={{cases}} cargo test -p project-escrow invariants -- --nocapture
+
 # Check formatting and run clippy with warnings as errors
 lint:
     cargo fmt --all -- --check
