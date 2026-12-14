@@ -463,6 +463,7 @@ fn init_through_factory_stores_config_and_draft_schedule() {
                 passed_by: soroban_sdk::Vec::new(&s.env),
                 review_started_at: 0,
                 ready_at: 0,
+                pending_payee: PayeeChange::None,
             }
         );
     }

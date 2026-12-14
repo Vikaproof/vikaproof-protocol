@@ -2,8 +2,6 @@
 //! places, its payee or the owner. Deployed per project by the Factory. Immutable in v0.
 //! See spec "Project Escrow".
 #![no_std]
-// Function bodies are stubs until each feature lands; remove once all are implemented.
-#![allow(unused_variables)]
 
 pub mod errors;
 pub mod events;
@@ -24,11 +22,14 @@ use vikaproof_shared::ttl::bump_instance;
 
 use events::{
     Approved, AttestationCounted, Challenged, Funded, MilestoneCancelled, MilestonesAdded,
-    PayeeChanged, Ready, Refunded, Released, ReviewReset, ReviewStarted,
+    PayeeCancelled, PayeeChanged, PayeeProposed, Ready, Refunded, Released, ReviewReset,
+    ReviewStarted,
 };
 
 pub use errors::Error;
-pub use types::{Config, Kind, Milestone, MilestoneInput, PendingPayee, State, Verdict};
+pub use types::{
+    Config, Kind, Milestone, MilestoneInput, PayeeChange, PendingPayee, State, Verdict,
+};
 
 #[contract]
 pub struct ProjectEscrow;
@@ -338,27 +339,108 @@ impl ProjectEscrow {
         )
     }
 
-    /// Stores a pending payee change with `effective_at = now + payee_delay`. Owner auth.
-    /// See spec "Project Escrow > Functions".
+    /// Stores a pending payee change with `effective_at = now + payee_delay`, replacing any
+    /// existing one and restarting the delay. Owner auth in Funded; owner and current
+    /// payee auth in Ready, InReview, Challenged or Approved, because the work has been
+    /// claimed done. See spec "Project Escrow > Payee change rules".
     pub fn propose_payee(
         env: Env,
         id: u32,
         payee: Address,
         payout_ref: BytesN<32>,
     ) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        config.owner.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        let payee_consented = if milestone.state == State::Funded {
+            false
+        } else if needs_payee_consent(milestone.state) {
+            milestone.input.payee.require_auth();
+            true
+        } else {
+            return Err(Error::WrongState);
+        };
+        validate_payee(&env, &payee)?;
+
+        let effective_at = env.ledger().timestamp().saturating_add(config.payee_delay);
+        milestone.pending_payee = PayeeChange::Pending(PendingPayee {
+            payee: payee.clone(),
+            payout_ref,
+            effective_at,
+            payee_consented,
+        });
+        storage::set_milestone(&env, id, &milestone);
+
+        PayeeProposed {
+            id,
+            payee,
+            effective_at,
+        }
+        .publish(&env);
+        Ok(())
     }
 
-    /// Applies the pending payee change after `effective_at`. Owner auth.
-    /// See spec "Project Escrow > Functions".
+    /// Applies the pending payee change once `now >= effective_at`, while the milestone
+    /// holds money. Anyone. A change proposed in Funded without the payee's signature
+    /// can't be applied once the milestone is Ready or later (`PayeeConsentRequired`).
+    /// See spec "Project Escrow > Payee change rules".
     pub fn execute_payee(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?;
+        let mut milestone = storage::milestone(&env, id)?;
+        if !holds_money(milestone.state) {
+            return Err(Error::WrongState);
+        }
+        let pending = milestone
+            .pending_payee
+            .take()
+            .ok_or(Error::NoPendingPayee)?;
+        if env.ledger().timestamp() < pending.effective_at {
+            return Err(Error::DelayNotElapsed);
+        }
+        if needs_payee_consent(milestone.state) && !pending.payee_consented {
+            return Err(Error::PayeeConsentRequired);
+        }
+        milestone.input.payee = pending.payee.clone();
+        milestone.input.payout_ref = pending.payout_ref;
+        storage::set_milestone(&env, id, &milestone);
+
+        PayeeChanged {
+            id,
+            payee: pending.payee,
+        }
+        .publish(&env);
+        Ok(())
     }
 
-    /// Deletes the pending payee change. Owner auth.
-    /// See spec "Project Escrow > Functions".
-    pub fn cancel_payee(env: Env, id: u32) -> Result<(), Error> {
-        todo!()
+    /// Deletes the pending payee change. `by` must sign and be the owner, or the current
+    /// payee while the milestone is Ready, InReview, Challenged or Approved (withdrawing
+    /// consent); anyone else gets `Unauthorized`.
+    /// See spec "Project Escrow > Payee change rules".
+    pub fn cancel_payee(env: Env, id: u32, by: Address) -> Result<(), Error> {
+        bump_instance(&env);
+        let config = storage::config(&env)?;
+        by.require_auth();
+        let mut milestone = storage::milestone(&env, id)?;
+        let pending = milestone
+            .pending_payee
+            .take()
+            .ok_or(Error::NoPendingPayee)?;
+        let is_consenting_payee =
+            by == milestone.input.payee && needs_payee_consent(milestone.state);
+        if by != config.owner && !is_consenting_payee {
+            return Err(Error::Unauthorized);
+        }
+        storage::set_milestone(&env, id, &milestone);
+
+        PayeeCancelled {
+            id,
+            payee: pending.payee,
+            by,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Blocks `fund` and `release`. Governance auth.
@@ -390,21 +472,28 @@ impl ProjectEscrow {
     /// Fails with `NotInitialized` if config is missing.
     /// See spec "Project Escrow > Functions".
     pub fn get_pending_payee(env: Env, id: u32) -> Result<Option<PendingPayee>, Error> {
-        todo!()
+        bump_instance(&env);
+        storage::config(&env)?;
+        Ok(storage::milestone(&env, id)?.pending_payee.get())
     }
 
-    /// Owner, all payees and all ready signers; `milestone_id` is ignored (project-wide
-    /// conflict check). Fails with `NotInitialized` if config is missing. Implements
+    /// Owner, all payees, all ready signers and all pending payees, each once;
+    /// `milestone_id` is ignored (project-wide conflict check). Fails with `NotInitialized` if config is missing. Implements
     /// `AttestationTarget`. See spec "Project Escrow > Functions".
     pub fn get_parties(env: Env, milestone_id: u32) -> Result<Vec<Address>, Error> {
+        // Project-wide check; the name stays in the interface for `AttestationTarget`.
+        let _ = milestone_id;
         bump_instance(&env);
         let config = storage::config(&env)?;
         let mut parties = Vec::new(&env);
         push_unique(&mut parties, config.owner);
         for id in 0..storage::milestone_count(&env) {
-            let input = storage::milestone(&env, id)?.input;
-            push_unique(&mut parties, input.payee);
-            push_unique(&mut parties, input.ready_signer);
+            let milestone = storage::milestone(&env, id)?;
+            push_unique(&mut parties, milestone.input.payee);
+            push_unique(&mut parties, milestone.input.ready_signer);
+            if let PayeeChange::Pending(pending) = milestone.pending_payee {
+                push_unique(&mut parties, pending.payee);
+            }
         }
         Ok(parties)
     }
@@ -439,6 +528,23 @@ fn check_refundable(env: &Env, config: &Config, milestone: &Milestone) -> Result
         }
         _ => Err(Error::WrongState),
     }
+}
+
+/// States that hold money (spec I-3).
+fn holds_money(state: State) -> bool {
+    matches!(
+        state,
+        State::Funded | State::Ready | State::InReview | State::Challenged | State::Approved
+    )
+}
+
+/// States where the work has been claimed done, so a payee change needs the current
+/// payee's signature too. See spec "Project Escrow > Payee change rules".
+fn needs_payee_consent(state: State) -> bool {
+    matches!(
+        state,
+        State::Ready | State::InReview | State::Challenged | State::Approved
+    )
 }
 
 /// Adds a passing inspector, rejecting one who has already passed this milestone.
@@ -523,6 +629,7 @@ fn append_milestones(env: &Env, inputs: &Vec<MilestoneInput>) -> Result<(), Erro
             passed_by: Vec::new(env),
             review_started_at: 0,
             ready_at: 0,
+            pending_payee: PayeeChange::None,
         };
         storage::set_milestone(env, id, &milestone);
     }
