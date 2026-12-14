@@ -25,7 +25,7 @@ pub const REFUNDED: &str = "refunded";
 /// Data: id, payee, effective_at
 pub const PAYEE_PROPOSED: &str = "payee_proposed";
 pub const PAYEE_CHANGED: &str = "payee_changed";
-/// Data: id, payee
+/// Data: id, payee, by
 pub const PAYEE_CANCELLED: &str = "payee_cancelled";
 pub const PAUSED: &str = "paused";
 pub const UNPAUSED: &str = "unpaused";
@@ -132,4 +132,21 @@ pub struct Released {
     pub payee: Address,
     pub amount: i128,
     pub payout_ref: BytesN<32>,
+}
+
+#[contractevent(topics = ["escrow", "payee_proposed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayeeProposed {
+    pub id: u32,
+    pub payee: Address,
+    pub effective_at: u64,
+}
+
+#[contractevent(topics = ["escrow", "payee_cancelled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayeeCancelled {
+    pub id: u32,
+    /// The proposed payee whose change was cancelled.
+    pub payee: Address,
+    pub by: Address,
 }

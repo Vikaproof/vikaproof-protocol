@@ -13,10 +13,8 @@ pub enum DataKey {
     Config,
     /// instance: u32
     MilestoneCount,
-    /// persistent: Milestone
+    /// persistent: Milestone, including any pending payee change
     Milestone(u32),
-    /// persistent: PendingPayee
-    PendingPayee(u32),
 }
 
 pub(crate) fn is_initialized(env: &Env) -> bool {

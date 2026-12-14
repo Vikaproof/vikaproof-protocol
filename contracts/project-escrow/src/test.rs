@@ -11,13 +11,16 @@ use soroban_sdk::{
     token::{StellarAssetClient, TokenClient},
     vec, Event as _, IntoVal, Symbol, Val,
 };
-use vikaproof_shared::limits::{MAX_CHALLENGE_WINDOW, MAX_MILESTONES, MAX_REQUIRED_PASSES};
+use vikaproof_shared::limits::{
+    MAX_CHALLENGE_WINDOW, MAX_DELAY, MAX_MILESTONES, MAX_REQUIRED_PASSES,
+};
 use vikaproof_shared::ttl::{BUMP_AMOUNT, BUMP_THRESHOLD, DAY_IN_LEDGERS};
 
 use super::*;
 use crate::events::{
     Approved, AttestationCounted, Challenged, Funded, MilestoneCancelled, MilestonesAdded, Paused,
-    PayeeChanged, Ready, Refunded, Released, ReviewReset, ReviewStarted, Unpaused,
+    PayeeCancelled, PayeeChanged, PayeeProposed, Ready, Refunded, Released, ReviewReset,
+    ReviewStarted, Unpaused,
 };
 use crate::mocks::{MockFactory, MockFactoryClient, MockRegistry, MockRegistryClient};
 use crate::storage::DataKey;
@@ -248,7 +251,18 @@ impl Setup<'_> {
     }
 
     fn amount(&self, id: u32) -> i128 {
-        self.inputs.get_unchecked(id).amount
+        self.milestone(id).input.amount
+    }
+
+    /// The stored milestone count, read directly so it doesn't replace the last invocation.
+    fn count(&self) -> u32 {
+        self.env.as_contract(&self.id, || {
+            self.env
+                .storage()
+                .instance()
+                .get(&DataKey::MilestoneCount)
+                .unwrap()
+        })
     }
 
     fn sum(&self, ids: &[u32]) -> i128 {
@@ -312,6 +326,80 @@ impl Setup<'_> {
         });
     }
 
+    /// Writes a pending payee change directly, for states `propose_payee` can't reach.
+    fn seed_pending(&self, id: u32, pending: PendingPayee) {
+        self.env.as_contract(&self.id, || {
+            let key = DataKey::Milestone(id);
+            let mut m: Milestone = self.env.storage().persistent().get(&key).unwrap();
+            m.pending_payee = PayeeChange::Pending(pending);
+            self.env.storage().persistent().set(&key, &m);
+        });
+    }
+
+    fn payout_ref(&self, byte: u8) -> BytesN<32> {
+        BytesN::from_array(&self.env, &[byte; 32])
+    }
+
+    fn propose(&self, id: u32, payee: &Address) {
+        self.client
+            .propose_payee(&id, payee, &self.payout_ref(0xAB));
+    }
+
+    fn try_propose(&self, id: u32, payee: &Address) -> Result<(), Error> {
+        flatten(
+            self.client
+                .try_propose_payee(&id, payee, &self.payout_ref(0xAB)),
+        )
+    }
+
+    fn try_execute(&self, id: u32) -> Result<(), Error> {
+        flatten(self.client.try_execute_payee(&id))
+    }
+
+    fn try_cancel(&self, id: u32, by: &Address) -> Result<(), Error> {
+        flatten(self.client.try_cancel_payee(&id, by))
+    }
+
+    fn pending(&self, id: u32) -> Option<PendingPayee> {
+        self.client.get_pending_payee(&id)
+    }
+
+    /// Brings milestone `id` to `state` through real calls (Funded, Ready, InReview,
+    /// Challenged or Approved).
+    fn reach(&self, id: u32, state: State) {
+        match state {
+            State::Funded => self.fund(&[id]),
+            State::Ready => self.ready(id),
+            State::InReview => {
+                self.to_review(id);
+            }
+            State::Challenged => {
+                self.to_review(id);
+                self.client.challenge(&id, &self.reason());
+            }
+            State::Approved => {
+                self.to_review(id);
+                self.client.approve_early(&id);
+            }
+            _ => panic!("can't reach {state:?}"),
+        }
+        assert_eq!(self.state(id), state);
+    }
+
+    /// Moves a Funded milestone on to `state` (Ready, InReview, Challenged or Approved).
+    fn reach_from_funded(&self, id: u32, state: State) {
+        self.client.mark_ready(&id);
+        if state != State::Ready {
+            self.attest(id, &Address::generate(&self.env), Verdict::Pass, false);
+            match state {
+                State::Challenged => self.client.challenge(&id, &self.reason()),
+                State::Approved => self.client.approve_early(&id),
+                _ => {}
+            }
+        }
+        assert_eq!(self.state(id), state);
+    }
+
     /// Balance conservation: the escrow holds exactly what was funded and not refunded or
     /// released (plus any tokens sent to it directly), and that equals the amounts of
     /// milestones in money-holding states (I-3).
@@ -325,7 +413,7 @@ impl Setup<'_> {
         );
 
         let mut active_sum = 0;
-        for id in 0..self.inputs.len() {
+        for id in 0..self.count() {
             let m = self.client.get_milestone(&id);
             if ACTIVE.contains(&m.state) {
                 active_sum += m.input.amount;
@@ -463,6 +551,7 @@ fn init_through_factory_stores_config_and_draft_schedule() {
                 passed_by: soroban_sdk::Vec::new(&s.env),
                 review_started_at: 0,
                 ready_at: 0,
+                pending_payee: PayeeChange::None,
             }
         );
     }
@@ -690,6 +779,10 @@ fn getters_before_init_fail_with_not_initialized() {
     );
     assert_eq!(
         flatten(s.client.try_get_parties(&0)),
+        Err(Error::NotInitialized)
+    );
+    assert_eq!(
+        flatten(s.client.try_get_pending_payee(&0)),
         Err(Error::NotInitialized)
     );
 }
@@ -2421,4 +2514,819 @@ fn inspection_and_release_functions_extend_instance_and_milestone_ttl() {
         BUMP_AMOUNT,
         "get_parties reads every milestone"
     );
+}
+
+// ---------------------------------------------------------------- init delays
+
+#[test]
+fn init_accepts_delays_of_exactly_30_days_and_rejects_one_second_more() {
+    let s = Setup::new();
+    s.env.mock_all_auths();
+    for over in [
+        |c: &mut Config| c.payee_delay = MAX_DELAY + 1,
+        |c: &mut Config| c.ready_timeout = MAX_DELAY + 1,
+    ] {
+        let mut config = s.config();
+        over(&mut config);
+        assert_eq!(
+            flatten(s.client.try_init(&config, &s.inputs)),
+            Err(Error::InvalidConfig)
+        );
+    }
+    let mut config = s.config();
+    config.payee_delay = MAX_DELAY;
+    config.ready_timeout = MAX_DELAY;
+    assert_eq!(flatten(s.client.try_init(&config, &s.inputs)), Ok(()));
+    assert_eq!(s.client.get_config(), config);
+}
+
+// ---------------------------------------------------------------- add_milestones
+
+/// Makes one input invalid; gets the escrow's address for the payee case.
+type BreakInput = fn(&mut MilestoneInput, &Address);
+
+fn extra_inputs(s: &Setup, n: u32) -> soroban_sdk::Vec<MilestoneInput> {
+    let mut inputs = soroban_sdk::Vec::new(&s.env);
+    for i in 0..n {
+        inputs.push_back(input(
+            &s.env,
+            Kind::Delivery,
+            (10 + i as i128) * UNIT,
+            &Address::generate(&s.env),
+            &s.ready_signer,
+            1,
+        ));
+    }
+    inputs
+}
+
+#[test]
+fn add_milestones_appends_drafts_with_ids_continuing_from_the_count() {
+    let s = Setup::initialized();
+    let added = extra_inputs(&s, 2);
+    s.client.add_milestones(&added);
+    assert_eq!(
+        s.env.events().all(),
+        [MilestonesAdded {
+            first_id: 3,
+            count: 2,
+        }
+        .to_xdr(&s.env, &s.id)]
+    );
+    assert_eq!(s.count(), 5);
+    for (i, id) in [3u32, 4].iter().enumerate() {
+        assert_eq!(
+            s.milestone(*id),
+            Milestone {
+                input: added.get_unchecked(i as u32),
+                state: State::Draft,
+                passed_by: soroban_sdk::Vec::new(&s.env),
+                review_started_at: 0,
+                ready_at: 0,
+                pending_payee: PayeeChange::None,
+            }
+        );
+    }
+    assert_eq!(
+        flatten(s.client.try_get_milestone(&5)),
+        Err(Error::MilestoneNotFound)
+    );
+    // The earlier milestones are untouched.
+    assert_eq!(s.milestone(2).input, s.inputs.get_unchecked(2));
+}
+
+#[test]
+fn add_milestones_is_authorised_by_owner_only() {
+    let s = Setup::initialized();
+    let added = extra_inputs(&s, 1);
+    s.client.add_milestones(&added);
+    s.assert_only_auth(
+        &s.owner,
+        "add_milestones",
+        (added,).into_val(&s.env),
+        std::vec![],
+    );
+}
+
+#[test]
+fn add_milestones_fails_when_wrong_address_signs() {
+    let s = Setup::initialized();
+    let added = extra_inputs(&s, 1);
+    let args: soroban_sdk::Vec<Val> = (added.clone(),).into_val(&s.env);
+    for wrong in [&s.governance, &s.factory, &s.payees[0], &s.ready_signer] {
+        s.sign_as(wrong, "add_milestones", args.clone(), &[]);
+        assert_aborted(s.client.try_add_milestones(&added));
+        assert_eq!(s.count(), 3);
+    }
+    s.sign_as(&s.owner, "add_milestones", args, &[]);
+    assert_eq!(flatten(s.client.try_add_milestones(&added)), Ok(()));
+    assert_eq!(s.count(), 4);
+}
+
+#[test]
+fn add_milestones_errors_change_nothing() {
+    let s = Setup::new();
+    s.env.mock_all_auths();
+    assert_eq!(
+        flatten(s.client.try_add_milestones(&extra_inputs(&s, 1))),
+        Err(Error::NotInitialized)
+    );
+    s.init_via_factory(&s.inputs);
+    assert_eq!(
+        flatten(s.client.try_add_milestones(&soroban_sdk::Vec::new(&s.env))),
+        Err(Error::EmptyInput)
+    );
+
+    let cases: [(BreakInput, Error); 7] = [
+        (|m, _| m.amount = 0, Error::InvalidAmount),
+        (|m, _| m.amount = -5, Error::InvalidAmount),
+        (|m, _| m.required_passes = 0, Error::InvalidMilestone),
+        (
+            |m, _| m.required_passes = MAX_REQUIRED_PASSES + 1,
+            Error::InvalidMilestone,
+        ),
+        (|m, _| m.challenge_window = 0, Error::InvalidMilestone),
+        (
+            |m, _| m.challenge_window = MAX_CHALLENGE_WINDOW + 1,
+            Error::InvalidMilestone,
+        ),
+        (
+            |m, escrow| m.payee = escrow.clone(),
+            Error::InvalidMilestone,
+        ),
+    ];
+    for (i, (break_input, error)) in cases.iter().enumerate() {
+        // The bad input is last, so the valid one before it must not be stored either.
+        let mut inputs = extra_inputs(&s, 2);
+        let mut bad = inputs.get_unchecked(1);
+        break_input(&mut bad, &s.id);
+        inputs.set(1, bad);
+        assert_eq!(
+            flatten(s.client.try_add_milestones(&inputs)),
+            Err(*error),
+            "case {i}"
+        );
+        assert_eq!(s.count(), 3, "case {i}");
+    }
+    assert_eq!(
+        flatten(s.client.try_get_milestone(&3)),
+        Err(Error::MilestoneNotFound)
+    );
+}
+
+#[test]
+fn add_milestones_up_to_max_succeeds_and_one_more_fails() {
+    let s = Setup::initialized();
+    assert_eq!(
+        flatten(
+            s.client
+                .try_add_milestones(&extra_inputs(&s, MAX_MILESTONES - 2))
+        ),
+        Err(Error::TooManyMilestones),
+        "3 + 62 = 65"
+    );
+    s.client
+        .add_milestones(&extra_inputs(&s, MAX_MILESTONES - 3));
+    assert_eq!(s.count(), MAX_MILESTONES);
+    assert_eq!(
+        flatten(s.client.try_add_milestones(&extra_inputs(&s, 1))),
+        Err(Error::TooManyMilestones)
+    );
+    assert_eq!(s.count(), MAX_MILESTONES);
+}
+
+#[test]
+fn added_milestone_is_funded_inspected_and_released() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    let added = extra_inputs(&s, 1);
+    let payee = added.get_unchecked(0).payee;
+    s.client.add_milestones(&added);
+    s.to_review(3);
+    s.set_now(s.window_end(3));
+    s.release(3);
+    assert_eq!(s.balance(&payee), 10 * UNIT);
+    assert!(s.client.get_parties(&0).contains(&payee));
+}
+
+#[test]
+fn add_milestones_works_while_paused_and_after_releases() {
+    let s = Setup::initialized();
+    s.to_review(0);
+    s.client.approve_early(&0);
+    s.release(0);
+    s.client.pause();
+    MockFactoryClient::new(&s.env, &s.factory).set_paused(&true);
+    s.client.add_milestones(&extra_inputs(&s, 1));
+    assert_eq!(s.state(3), State::Draft);
+}
+
+// ---------------------------------------------------------------- propose_payee
+
+#[test]
+fn propose_in_funded_stores_the_change_and_emits() {
+    let s = Setup::initialized();
+    s.fund(&[1]);
+    let new = Address::generate(&s.env);
+    s.propose(1, &new);
+    assert_eq!(
+        s.env.events().all(),
+        [PayeeProposed {
+            id: 1,
+            payee: new.clone(),
+            effective_at: START + PAYEE_DELAY,
+        }
+        .to_xdr(&s.env, &s.id)]
+    );
+    assert_eq!(
+        s.pending(1),
+        Some(PendingPayee {
+            payee: new,
+            payout_ref: s.payout_ref(0xAB),
+            effective_at: START + PAYEE_DELAY,
+            payee_consented: false,
+        })
+    );
+    // The current payee is unchanged until execution.
+    assert_eq!(s.milestone(1).input.payee, s.payees[1]);
+    s.assert_conserved();
+}
+
+#[test]
+fn propose_in_funded_is_authorised_by_owner_alone() {
+    let s = Setup::initialized();
+    s.fund(&[1]);
+    let new = Address::generate(&s.env);
+    s.propose(1, &new);
+    s.assert_only_auth(
+        &s.owner,
+        "propose_payee",
+        (1u32, new, s.payout_ref(0xAB)).into_val(&s.env),
+        std::vec![],
+    );
+}
+
+fn propose_invocation(s: &Setup, id: u32, new: &Address) -> AuthorizedInvocation {
+    AuthorizedInvocation {
+        function: AuthorizedFunction::Contract((
+            s.id.clone(),
+            Symbol::new(&s.env, "propose_payee"),
+            (id, new.clone(), s.payout_ref(0xAB)).into_val(&s.env),
+        )),
+        sub_invocations: std::vec![],
+    }
+}
+
+#[test]
+fn propose_from_ready_onwards_is_authorised_by_owner_and_current_payee() {
+    for state in [
+        State::Ready,
+        State::InReview,
+        State::Challenged,
+        State::Approved,
+    ] {
+        let s = Setup::initialized();
+        s.reach(0, state);
+        let new = Address::generate(&s.env);
+        s.propose(0, &new);
+        let inv = propose_invocation(&s, 0, &new);
+        assert_eq!(
+            s.env.auths(),
+            std::vec![(s.owner.clone(), inv.clone()), (s.payees[0].clone(), inv)],
+            "{state:?}"
+        );
+        assert!(s.pending(0).unwrap().payee_consented, "{state:?}");
+    }
+}
+
+fn sign_propose(s: &Setup, signers: &[&Address], id: u32, new: &Address) {
+    let args: soroban_sdk::Vec<Val> = (id, new.clone(), s.payout_ref(0xAB)).into_val(&s.env);
+    let invoke = MockAuthInvoke {
+        contract: &s.id,
+        fn_name: "propose_payee",
+        args,
+        sub_invokes: &[],
+    };
+    let auths: std::vec::Vec<MockAuth> = signers
+        .iter()
+        .map(|a| MockAuth {
+            address: a,
+            invoke: &invoke,
+        })
+        .collect();
+    s.env.mock_auths(&auths);
+}
+
+#[test]
+fn propose_from_ready_onwards_fails_with_the_owner_alone_or_the_payee_alone() {
+    for state in [
+        State::Ready,
+        State::InReview,
+        State::Challenged,
+        State::Approved,
+    ] {
+        let s = Setup::initialized();
+        s.reach(0, state);
+        let new = Address::generate(&s.env);
+        let refs = s.payout_ref(0xAB);
+
+        sign_propose(&s, &[&s.owner], 0, &new);
+        assert_aborted(s.client.try_propose_payee(&0, &new, &refs));
+        sign_propose(&s, &[&s.payees[0]], 0, &new);
+        assert_aborted(s.client.try_propose_payee(&0, &new, &refs));
+        sign_propose(&s, &[&s.owner, &s.ready_signer], 0, &new);
+        assert_aborted(s.client.try_propose_payee(&0, &new, &refs));
+        assert_eq!(s.pending(0), None, "{state:?}");
+
+        sign_propose(&s, &[&s.owner, &s.payees[0]], 0, &new);
+        assert_eq!(
+            flatten(s.client.try_propose_payee(&0, &new, &refs)),
+            Ok(()),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn propose_in_funded_fails_when_wrong_address_signs() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    let new = Address::generate(&s.env);
+    let refs = s.payout_ref(0xAB);
+    for wrong in [&s.payees[0], &s.ready_signer, &s.governance, &new] {
+        sign_propose(&s, &[wrong], 0, &new);
+        assert_aborted(s.client.try_propose_payee(&0, &new, &refs));
+    }
+    assert_eq!(s.pending(0), None);
+    sign_propose(&s, &[&s.owner], 0, &new);
+    assert_eq!(flatten(s.client.try_propose_payee(&0, &new, &refs)), Ok(()));
+}
+
+#[test]
+fn propose_when_the_owner_is_also_the_payee_needs_one_signature() {
+    let s = Setup::initialized();
+    s.client.set_payee(&0, &s.owner, &s.payout_ref(1));
+    s.ready(0);
+    let new = Address::generate(&s.env);
+    sign_propose(&s, &[&s.owner], 0, &new);
+    assert_eq!(s.try_propose(0, &new), Ok(()));
+    assert!(s.pending(0).unwrap().payee_consented);
+}
+
+#[test]
+fn propose_errors() {
+    let s = Setup::new();
+    s.env.mock_all_auths();
+    let new = Address::generate(&s.env);
+    assert_eq!(s.try_propose(0, &new), Err(Error::NotInitialized));
+    s.init_via_factory(&s.inputs);
+    assert_eq!(s.try_propose(3, &new), Err(Error::MilestoneNotFound));
+    assert_eq!(s.try_propose(0, &new), Err(Error::WrongState), "Draft");
+
+    s.fund(&[0, 1]);
+    assert_eq!(s.try_propose(0, &s.id), Err(Error::InvalidMilestone));
+    assert_eq!(s.pending(0), None);
+
+    s.refund(&[1]);
+    assert_eq!(s.try_propose(1, &new), Err(Error::WrongState), "Refunded");
+    s.client.cancel_milestone(&2);
+    assert_eq!(s.try_propose(2, &new), Err(Error::WrongState), "Cancelled");
+    s.to_review(0);
+    s.client.approve_early(&0);
+    s.release(0);
+    assert_eq!(s.try_propose(0, &new), Err(Error::WrongState), "Released");
+}
+
+#[test]
+fn a_new_proposal_replaces_the_old_one_and_restarts_the_delay() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    let first = Address::generate(&s.env);
+    let second = Address::generate(&s.env);
+    s.propose(0, &first);
+    s.set_now(START + 1_000);
+    s.propose(0, &second);
+    let pending = s.pending(0).unwrap();
+    assert_eq!(pending.payee, second);
+    assert_eq!(pending.effective_at, START + 1_000 + PAYEE_DELAY);
+
+    s.set_now(START + PAYEE_DELAY);
+    assert_eq!(s.try_execute(0), Err(Error::DelayNotElapsed));
+    s.set_now(START + 1_000 + PAYEE_DELAY);
+    s.client.execute_payee(&0);
+    assert_eq!(s.milestone(0).input.payee, second);
+    assert!(!s.client.get_parties(&0).contains(&first));
+}
+
+#[test]
+fn replacing_a_proposal_after_ready_needs_the_payee_too() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    let new = Address::generate(&s.env);
+    s.propose(0, &new);
+    s.client.mark_ready(&0);
+
+    sign_propose(&s, &[&s.owner], 0, &new);
+    assert_aborted(s.client.try_propose_payee(&0, &new, &s.payout_ref(0xAB)));
+    assert!(!s.pending(0).unwrap().payee_consented);
+
+    s.env.mock_all_auths();
+    s.propose(0, &new);
+    assert!(s.pending(0).unwrap().payee_consented);
+}
+
+#[test]
+fn proposing_the_current_payee_with_a_new_payout_ref_is_allowed() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    s.client
+        .propose_payee(&0, &s.payees[0], &s.payout_ref(0x42));
+    s.set_now(START + PAYEE_DELAY);
+    s.client.execute_payee(&0);
+    let input = s.milestone(0).input;
+    assert_eq!(input.payee, s.payees[0]);
+    assert_eq!(input.payout_ref, s.payout_ref(0x42));
+}
+
+#[test]
+fn propose_works_while_paused() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    s.client.pause();
+    MockFactoryClient::new(&s.env, &s.factory).set_paused(&true);
+    s.propose(0, &Address::generate(&s.env));
+    assert!(s.pending(0).is_some());
+}
+
+// ---------------------------------------------------------------- execute_payee
+
+#[test]
+fn execute_one_second_before_the_delay_fails_and_exactly_at_it_succeeds() {
+    let s = Setup::initialized();
+    s.fund(&[1]);
+    let new = Address::generate(&s.env);
+    s.propose(1, &new);
+
+    s.set_now(START + PAYEE_DELAY - 1);
+    assert_eq!(s.try_execute(1), Err(Error::DelayNotElapsed));
+    assert!(s.pending(1).is_some());
+
+    s.set_now(START + PAYEE_DELAY);
+    s.env.set_auths(&[]);
+    s.client.execute_payee(&1);
+    assert_eq!(s.env.auths(), std::vec![], "anyone may execute");
+    assert_eq!(
+        s.env.events().all(),
+        [PayeeChanged {
+            id: 1,
+            payee: new.clone(),
+        }
+        .to_xdr(&s.env, &s.id)]
+    );
+    let m = s.milestone(1);
+    assert_eq!(m.input.payee, new);
+    assert_eq!(m.input.payout_ref, s.payout_ref(0xAB));
+    assert_eq!(m.pending_payee, PayeeChange::None);
+    assert_eq!(m.state, State::Funded);
+    s.assert_conserved();
+}
+
+#[test]
+fn execute_errors() {
+    let s = Setup::new();
+    s.env.mock_all_auths();
+    assert_eq!(s.try_execute(0), Err(Error::NotInitialized));
+    s.init_via_factory(&s.inputs);
+    assert_eq!(s.try_execute(3), Err(Error::MilestoneNotFound));
+    assert_eq!(s.try_execute(0), Err(Error::WrongState), "Draft");
+    s.fund(&[0, 1]);
+    assert_eq!(s.try_execute(0), Err(Error::NoPendingPayee));
+    s.client.cancel_milestone(&2);
+    assert_eq!(s.try_execute(2), Err(Error::WrongState), "Cancelled");
+    s.refund(&[1]);
+    assert_eq!(s.try_execute(1), Err(Error::WrongState), "Refunded");
+    s.to_review(0);
+    s.client.approve_early(&0);
+    s.release(0);
+    assert_eq!(s.try_execute(0), Err(Error::WrongState), "Released");
+}
+
+#[test]
+fn execute_on_a_milestone_that_no_longer_holds_money_fails_even_with_a_pending_change() {
+    let s = Setup::initialized();
+    s.to_review(0);
+    s.client.approve_early(&0);
+    s.release(0);
+    s.fund(&[1]);
+    s.refund(&[1]);
+    s.client.cancel_milestone(&2);
+    let pending = PendingPayee {
+        payee: Address::generate(&s.env),
+        payout_ref: s.payout_ref(1),
+        effective_at: START,
+        payee_consented: true,
+    };
+    for id in [0, 1, 2] {
+        s.seed_pending(id, pending.clone());
+        assert_eq!(s.try_execute(id), Err(Error::WrongState), "milestone {id}");
+    }
+}
+
+#[test]
+fn an_owner_only_proposal_from_funded_cannot_be_executed_once_the_work_is_ready() {
+    for state in [
+        State::Ready,
+        State::InReview,
+        State::Challenged,
+        State::Approved,
+    ] {
+        let s = Setup::initialized();
+        s.fund(&[0]);
+        let new = Address::generate(&s.env);
+        s.propose(0, &new);
+        s.reach_from_funded(0, state);
+        s.set_now(START + PAYEE_DELAY);
+        assert_eq!(
+            s.try_execute(0),
+            Err(Error::PayeeConsentRequired),
+            "{state:?}"
+        );
+        assert_eq!(s.milestone(0).input.payee, s.payees[0]);
+
+        // With the payee's signature it goes through.
+        s.propose(0, &new);
+        s.set_now(s.now() + PAYEE_DELAY);
+        s.client.execute_payee(&0);
+        assert_eq!(s.milestone(0).input.payee, new, "{state:?}");
+    }
+}
+
+#[test]
+fn after_a_consented_change_release_pays_the_new_payee() {
+    let s = Setup::initialized();
+    s.reach(0, State::Approved);
+    let new = Address::generate(&s.env);
+    s.propose(0, &new);
+    s.set_now(START + PAYEE_DELAY);
+    s.client.execute_payee(&0);
+    s.release(0);
+    assert_eq!(s.balance(&new), A0);
+    assert_eq!(s.balance(&s.payees[0]), 0);
+}
+
+#[test]
+fn execute_works_while_paused() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    s.propose(0, &Address::generate(&s.env));
+    s.client.pause();
+    MockFactoryClient::new(&s.env, &s.factory).set_paused(&true);
+    s.set_now(START + PAYEE_DELAY);
+    s.client.execute_payee(&0);
+    assert_eq!(s.pending(0), None);
+}
+
+// ---------------------------------------------------------------- cancel_payee
+
+#[test]
+fn owner_can_cancel_in_funded_and_after_ready() {
+    for state in [State::Funded, State::Approved] {
+        let s = Setup::initialized();
+        s.reach(0, state);
+        let new = Address::generate(&s.env);
+        s.propose(0, &new);
+        s.client.cancel_payee(&0, &s.owner);
+        assert_eq!(
+            s.env.events().all(),
+            [PayeeCancelled {
+                id: 0,
+                payee: new.clone(),
+                by: s.owner.clone(),
+            }
+            .to_xdr(&s.env, &s.id)]
+        );
+        s.assert_only_auth(
+            &s.owner,
+            "cancel_payee",
+            (0u32, s.owner.clone()).into_val(&s.env),
+            std::vec![],
+        );
+        assert_eq!(s.pending(0), None, "{state:?}");
+        assert_eq!(s.milestone(0).input.payee, s.payees[0]);
+    }
+}
+
+#[test]
+fn current_payee_can_cancel_from_ready_onwards() {
+    for state in [
+        State::Ready,
+        State::InReview,
+        State::Challenged,
+        State::Approved,
+    ] {
+        let s = Setup::initialized();
+        s.reach(0, state);
+        let new = Address::generate(&s.env);
+        s.propose(0, &new);
+        s.client.cancel_payee(&0, &s.payees[0]);
+        assert_eq!(
+            s.env.events().all(),
+            [PayeeCancelled {
+                id: 0,
+                payee: new,
+                by: s.payees[0].clone(),
+            }
+            .to_xdr(&s.env, &s.id)]
+        );
+        assert_eq!(s.pending(0), None, "{state:?}");
+    }
+}
+
+#[test]
+fn current_payee_cannot_cancel_in_funded() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    s.propose(0, &Address::generate(&s.env));
+    assert_eq!(s.try_cancel(0, &s.payees[0]), Err(Error::Unauthorized));
+    assert!(s.pending(0).is_some());
+}
+
+#[test]
+fn anyone_else_cannot_cancel() {
+    let s = Setup::initialized();
+    s.reach(0, State::Approved);
+    let new = Address::generate(&s.env);
+    s.propose(0, &new);
+    let stranger = Address::generate(&s.env);
+    for who in [
+        &new,
+        &s.ready_signer,
+        &s.governance,
+        &s.payees[1],
+        &stranger,
+    ] {
+        assert_eq!(s.try_cancel(0, who), Err(Error::Unauthorized));
+    }
+    assert!(s.pending(0).is_some());
+}
+
+#[test]
+fn cancel_fails_unless_by_signs() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    s.propose(0, &Address::generate(&s.env));
+    let args: soroban_sdk::Vec<Val> = (0u32, s.owner.clone()).into_val(&s.env);
+    for wrong in [&s.payees[0], &s.governance, &s.ready_signer] {
+        s.sign_as(wrong, "cancel_payee", args.clone(), &[]);
+        assert_aborted(s.client.try_cancel_payee(&0, &s.owner));
+    }
+    assert!(s.pending(0).is_some());
+    s.sign_as(&s.owner, "cancel_payee", args, &[]);
+    assert_eq!(s.try_cancel(0, &s.owner), Ok(()));
+}
+
+#[test]
+fn cancel_errors() {
+    let s = Setup::new();
+    s.env.mock_all_auths();
+    assert_eq!(s.try_cancel(0, &s.owner), Err(Error::NotInitialized));
+    s.init_via_factory(&s.inputs);
+    assert_eq!(s.try_cancel(3, &s.owner), Err(Error::MilestoneNotFound));
+    assert_eq!(s.try_cancel(0, &s.owner), Err(Error::NoPendingPayee));
+    s.fund(&[0]);
+    s.propose(0, &Address::generate(&s.env));
+    s.client.cancel_payee(&0, &s.owner);
+    assert_eq!(s.try_cancel(0, &s.owner), Err(Error::NoPendingPayee));
+}
+
+#[test]
+fn cancel_works_while_paused() {
+    let s = Setup::initialized();
+    s.fund(&[0]);
+    s.propose(0, &Address::generate(&s.env));
+    s.client.pause();
+    MockFactoryClient::new(&s.env, &s.factory).set_paused(&true);
+    s.client.cancel_payee(&0, &s.owner);
+    assert_eq!(s.pending(0), None);
+}
+
+// ---------------------------------------------------------------- pending changes and money
+
+#[test]
+fn refund_clears_a_pending_change_and_stays_conserved() {
+    let s = Setup::initialized();
+    s.fund(&[0, 1]);
+    s.propose(0, &Address::generate(&s.env));
+    s.client.refund(&s.ids(&[0]));
+    // Only `refunded`; clearing the change emits nothing of its own.
+    assert_eq!(
+        s.env.events().all().filter_by_contract(&s.id),
+        [Refunded {
+            ids: vec![&s.env, 0u32],
+            total: A0,
+        }
+        .to_xdr(&s.env, &s.id)]
+    );
+    s.record_refunded(&[0]);
+    assert_eq!(s.pending(0), None);
+    s.set_now(START + PAYEE_DELAY);
+    assert_eq!(s.try_execute(0), Err(Error::WrongState));
+}
+
+#[test]
+fn release_clears_a_pending_change_and_pays_the_current_payee() {
+    let s = Setup::initialized();
+    s.reach(0, State::Approved);
+    let new = Address::generate(&s.env);
+    s.propose(0, &new);
+    s.client.release(&0);
+    let input = s.inputs.get_unchecked(0);
+    assert_eq!(
+        s.env.events().all().filter_by_contract(&s.id),
+        [Released {
+            id: 0,
+            payee: input.payee,
+            amount: A0,
+            payout_ref: input.payout_ref,
+        }
+        .to_xdr(&s.env, &s.id)]
+    );
+    s.record_released(0);
+    assert_eq!(s.balance(&s.payees[0]), A0);
+    assert_eq!(s.balance(&new), 0);
+    assert_eq!(s.pending(0), None);
+}
+
+#[test]
+fn unpayable_release_recovers_through_a_consented_payee_change() {
+    let s = Setup::initialized();
+    s.issuer.set_flag(IssuerFlags::RevocableFlag);
+    StellarAssetClient::new(&s.env, &s.token.address).set_authorized(&s.payees[0], &false);
+    s.reach(0, State::Approved);
+    assert_eq!(s.try_release(0), Err(Error::TransferFailed));
+
+    let new = Address::generate(&s.env);
+    s.propose(0, &new);
+    s.set_now(START + PAYEE_DELAY);
+    s.client.execute_payee(&0);
+    s.release(0);
+    assert_eq!(s.balance(&new), A0);
+}
+
+// ---------------------------------------------------------------- get_parties and TTL
+
+#[test]
+fn get_parties_includes_pending_payees_until_cancelled_or_executed() {
+    let s = Setup::initialized();
+    s.fund(&[0, 1]);
+    let a = Address::generate(&s.env);
+    let b = Address::generate(&s.env);
+    s.propose(0, &a);
+    s.propose(1, &b);
+    let parties = s.client.get_parties(&0);
+    assert!(parties.contains(&a) && parties.contains(&b));
+    assert_eq!(parties.len(), 7);
+
+    s.client.cancel_payee(&0, &s.owner);
+    assert!(!s.client.get_parties(&0).contains(&a));
+
+    s.set_now(START + PAYEE_DELAY);
+    s.client.execute_payee(&1);
+    let parties = s.client.get_parties(&0);
+    assert!(parties.contains(&b));
+    assert!(!parties.contains(&s.payees[1]), "replaced payee");
+}
+
+#[test]
+fn payee_change_functions_extend_instance_and_milestone_ttl() {
+    let s = Setup::initialized();
+    let elapsed = 91 * DAY_IN_LEDGERS;
+    let age = |s: &Setup| s.env.ledger().with_mut(|l| l.sequence_number += elapsed);
+    let check = |s: &Setup, id: u32, what: &str| {
+        assert_eq!(s.instance_ttl(), BUMP_AMOUNT, "instance after {what}");
+        assert_eq!(s.milestone_ttl(id), BUMP_AMOUNT, "milestone after {what}");
+    };
+    s.fund(&[0]);
+
+    age(&s);
+    s.propose(0, &Address::generate(&s.env));
+    check(&s, 0, "propose_payee");
+
+    age(&s);
+    s.client.get_pending_payee(&0);
+    check(&s, 0, "get_pending_payee");
+
+    age(&s);
+    s.client.cancel_payee(&0, &s.owner);
+    check(&s, 0, "cancel_payee");
+
+    s.propose(0, &Address::generate(&s.env));
+    s.set_now(START + PAYEE_DELAY);
+    age(&s);
+    s.client.execute_payee(&0);
+    check(&s, 0, "execute_payee");
+
+    age(&s);
+    s.client.add_milestones(&extra_inputs(&s, 1));
+    check(&s, 3, "add_milestones");
 }

@@ -7,6 +7,7 @@ use soroban_sdk::contracterror;
 #[repr(u32)]
 pub enum Error {
     AlreadyInitialized = 1,
+    /// `cancel_payee` called by someone who is neither the owner nor the consenting payee.
     Unauthorized = 2,
     MilestoneNotFound = 3,
     WrongState = 4,
@@ -26,8 +27,11 @@ pub enum Error {
     InvalidMilestone = 15,
     /// A token transfer in `fund`, `refund` or `release` failed.
     TransferFailed = 16,
-    /// `payee_delay` or `ready_timeout` is zero.
+    /// `payee_delay` or `ready_timeout` is zero or above `MAX_DELAY`.
     InvalidConfig = 17,
     /// The schedule would exceed `MAX_MILESTONES`.
     TooManyMilestones = 18,
+    /// A payee change proposed in Funded without the payee's signature can't be applied
+    /// once the milestone is Ready or later.
+    PayeeConsentRequired = 19,
 }
