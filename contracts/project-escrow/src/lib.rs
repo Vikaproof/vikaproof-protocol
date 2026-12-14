@@ -17,6 +17,7 @@ mod test;
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
 use vikaproof_shared::interfaces::ProjectIndexClient;
+use vikaproof_shared::limits::{MAX_CHALLENGE_WINDOW, MAX_MILESTONES, MAX_REQUIRED_PASSES};
 use vikaproof_shared::ttl::bump_instance;
 
 use events::{Funded, MilestoneCancelled, MilestonesAdded, PayeeChanged, Refunded};
@@ -30,7 +31,9 @@ pub struct ProjectEscrow;
 #[contractimpl]
 impl ProjectEscrow {
     /// Stores config and the schedule; every milestone starts in Draft. Requires
-    /// `config.factory.require_auth()`, once. Implements `EscrowInit`.
+    /// `config.factory.require_auth()`, once. `payee_delay` and `ready_timeout` must be
+    /// positive, and the schedule must have 1 to `MAX_MILESTONES` valid inputs.
+    /// Implements `EscrowInit`.
     /// See spec "Project Escrow > Functions".
     pub fn init(env: Env, config: Config, milestones: Vec<MilestoneInput>) -> Result<(), Error> {
         bump_instance(&env);
@@ -38,8 +41,14 @@ impl ProjectEscrow {
             return Err(Error::AlreadyInitialized);
         }
         config.factory.require_auth();
+        if config.payee_delay == 0 || config.ready_timeout == 0 {
+            return Err(Error::InvalidConfig);
+        }
         if milestones.is_empty() {
             return Err(Error::EmptyInput);
+        }
+        if milestones.len() > MAX_MILESTONES {
+            return Err(Error::TooManyMilestones);
         }
         for input in milestones.iter() {
             validate_input(&env, &input)?;
@@ -326,13 +335,16 @@ fn set_paused(env: &Env, paused: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// Rejects a non-positive amount (`InvalidAmount`), a zero `required_passes` or
-/// `challenge_window`, or a payee that is the escrow itself (`InvalidMilestone`).
+/// Rejects a non-positive amount (`InvalidAmount`), a `required_passes` outside
+/// `1..=MAX_REQUIRED_PASSES`, a `challenge_window` outside `1..=MAX_CHALLENGE_WINDOW`, or
+/// a payee that is the escrow itself (`InvalidMilestone`).
 fn validate_input(env: &Env, input: &MilestoneInput) -> Result<(), Error> {
     if input.amount <= 0 {
         return Err(Error::InvalidAmount);
     }
-    if input.required_passes == 0 || input.challenge_window == 0 {
+    if !(1..=MAX_REQUIRED_PASSES).contains(&input.required_passes)
+        || !(1..=MAX_CHALLENGE_WINDOW).contains(&input.challenge_window)
+    {
         return Err(Error::InvalidMilestone);
     }
     validate_payee(env, &input.payee)

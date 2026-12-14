@@ -21,8 +21,13 @@ pub enum Error {
     NotInitialized = 13,
     /// An amount total would overflow `i128`.
     Overflow = 14,
-    /// `required_passes` or `challenge_window` is zero, or the payee is the escrow itself.
+    /// `required_passes` or `challenge_window` is zero or above its limit, or the payee is
+    /// the escrow itself.
     InvalidMilestone = 15,
     /// A token transfer in `fund`, `refund` or `release` failed.
     TransferFailed = 16,
+    /// `payee_delay` or `ready_timeout` is zero.
+    InvalidConfig = 17,
+    /// The schedule would exceed `MAX_MILESTONES`.
+    TooManyMilestones = 18,
 }
