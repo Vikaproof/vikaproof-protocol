@@ -9,6 +9,8 @@ pub mod storage;
 pub mod types;
 
 #[cfg(test)]
+mod invariants;
+#[cfg(test)]
 mod mocks;
 #[cfg(test)]
 mod test;
