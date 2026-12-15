@@ -1,6 +1,6 @@
 pl# Threat model
 
-- **Status:** Draft, started from spec v0.2 "Security and audit readiness"
+- **Status:** Draft, started from spec v0.2 "Security and audit readiness", now tracking spec v0.3
 - **Resolved:** the earlier "token trust" gap is closed by the Factory token allowlist (T-14), which blocks malicious tokens such as re-entrancy or fee-on-transfer tokens.
 - **Scope:** v0 contracts (Attestation Registry, Project Escrow, Project Factory, Site Registry)
 

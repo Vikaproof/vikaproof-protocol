@@ -14,6 +14,10 @@ test: build
 cost: build
     cargo test -p integration-tests -- --ignored --nocapture --test-threads=1
 
+# Regenerate the SDK event fixtures in sdk/fixtures/ from the end-to-end scenarios
+fixtures: build
+    VIKAPROOF_WRITE_FIXTURES=1 cargo test -p integration-tests fixtures
+
 # Long run of the randomised escrow invariant tests (not run in CI)
 fuzz cases="5000":
     PROPTEST_CASES={{cases}} cargo test -p project-escrow invariants -- --nocapture

@@ -1013,8 +1013,10 @@ dependencies = [
  "attestation-registry",
  "project-escrow",
  "project-factory",
+ "serde_json",
  "site-registry",
  "soroban-sdk",
+ "stellar-xdr",
  "vikaproof-shared",
 ]
 
