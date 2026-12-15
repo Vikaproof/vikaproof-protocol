@@ -279,16 +279,39 @@ impl<'a> World<'a> {
     /// A new inspector is assigned to `(target, id)` and submits `verdict`. Returns the
     /// attestation ID.
     fn check_target(&self, target: &Address, id: u32, verdict: Verdict) -> u64 {
-        let n = self.roles.borrow().len();
-        let inspector = self.inspector(&std::format!("inspector_{n}"));
+        let name = if id == 0 {
+            String::from("site_inspector")
+        } else {
+            std::format!("site{id}_inspector")
+        };
+        let inspector = self.inspector(&name);
         self.assign(target, id, &inspector, false);
         self.submit(&inspector, target, id, verdict)
     }
 
+    /// `m<id>_inspector_<k>`: the k-th inspector on milestone `id` of `p`, prefixed with the
+    /// project's name when it isn't the only `escrow`.
+    fn inspector_name(&self, p: &Project, id: u32) -> String {
+        let project = self.role_of(&p.id);
+        let prefix = if project == "escrow" {
+            String::new()
+        } else {
+            std::format!("{project}_")
+        };
+        let stem = std::format!("{prefix}m{id}_inspector_");
+        let k = self
+            .roles
+            .borrow()
+            .iter()
+            .filter(|(name, _)| name.starts_with(&stem))
+            .count()
+            + 1;
+        std::format!("{stem}{k}")
+    }
+
     /// A new inspector inspects milestone `id` of `p`. Returns the inspector.
     pub fn inspect(&self, p: &Project, id: u32, verdict: Verdict, is_recheck: bool) -> Address {
-        let n = self.roles.borrow().len();
-        let inspector = self.inspector(&std::format!("inspector_{n}"));
+        let inspector = self.inspector(&self.inspector_name(p, id));
         self.assign(&p.id, id, &inspector, is_recheck);
         self.submit(&inspector, &p.id, id, verdict);
         inspector
