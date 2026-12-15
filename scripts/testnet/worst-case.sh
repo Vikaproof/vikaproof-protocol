@@ -9,8 +9,12 @@
 #    120). Testnet ledgers can't be fast-forwarded and new entries start at 120 days, so
 #    this extends one milestone entry, the escrow instance and the escrow code as far as
 #    the network allows (+~60 days), and docs/fees.md scales the rent to 90 days.
+#
+# `--extend-only` reruns step 3 on the last worst-case project.
 source "$(dirname "$0")/lib.sh"
 [ -f "$DEPLOYMENT" ] || die "no $DEPLOYMENT; run just deploy-testnet first"
+EXTEND_ONLY=0
+[ "${1:-}" = "--extend-only" ] && EXTEND_ONLY=1
 
 REGISTRY=$(field .contracts.attestation_registry)
 FACTORY=$(field .contracts.project_factory)
@@ -21,6 +25,7 @@ SITE_ID=$(jq -r '.projects[-1].site_id // empty' "$PROJECTS")
 OWNER=$(addr owner)
 CONTRACTOR=$(addr contractor)
 
+if [ $EXTEND_ONLY -eq 0 ]; then
 # 128 random G... addresses (payees and ready signers); they don't need to exist.
 ADDRESSES=$(python3 - <<'PY'
 import base64, os
@@ -61,8 +66,13 @@ call "worst case: submit_attestation (64 milestones, no TTL due)" m0-inspector-1
   --inspector "$(addr m0-inspector-1)" --target "$ESCROW" --milestone_id 63 --verdict Pass \
   --evidence_hash "$(random_hex32)" --geo_proof_hash "$(random_hex32)" --challenge_hash "$(random_hex32)" >/dev/null
 
+else
+  ESCROW=$(jq -r '[.projects[] | select(.by == "worst-case")][-1].escrow' "$PROJECTS")
+fi
+
 # ---------------------------------------------------------------- rent of the extensions
-MAX_TTL=$(stellar network settings "${NET[@]}" --output json | jq '.. | objects | select(has("max_entry_ttl")) | .max_entry_ttl' | head -1)
+# An entry can be extended to at most max_entry_ttl - 1 ledgers from now.
+MAX_TTL=$(($(stellar network settings "${NET[@]}" --output json | jq '.. | objects | select(has("max_entry_ttl")) | .max_entry_ttl' | head -1) - 1))
 live_until() { stellar ledger entry fetch "$@" "${NET[@]}" --output json | jq '.entries[0].liveUntilLedgerSeq'; }
 # Records how many ledgers an extension added, next to its fee.
 note_added() {

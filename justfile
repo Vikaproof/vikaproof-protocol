@@ -44,8 +44,8 @@ smoke-testnet:
     scripts/testnet/smoke.sh
 
 # Measure the worst-case fees on testnet (create_project and submit_attestation at 64 milestones)
-fees-testnet:
-    scripts/testnet/worst-case.sh
+fees-testnet *args:
+    scripts/testnet/worst-case.sh {{args}}
 
 # Write docs/fees.md from deployments/testnet-fees.json
 fees-report:
