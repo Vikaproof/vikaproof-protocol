@@ -28,14 +28,14 @@ cd "$ROOT"
 if [ -f "$DEPLOYMENT" ] && [ $FORCE -eq 0 ]; then
   die "$DEPLOYMENT exists; rerun with --force to replace it with a new deployment"
 fi
-[ -z "$(git status --porcelain)" ] || die "the working tree isn't clean; commit first so the recorded commit is what was deployed"
+# The fee log is written by these scripts and accumulates across runs.
+[ -z "$(git status --porcelain -- . ':(exclude)deployments/testnet-fees.json')" ] || die "the working tree isn't clean; commit first so the recorded commit is what was deployed"
 stellar --version | grep -q '^stellar 30\.' || die "Stellar CLI 30 required"
 command -v jq >/dev/null || die "jq required"
 [ "$(rpc getHealth | jq -r '.result.status')" = healthy ] || die "testnet RPC unhealthy"
 git config core.hooksPath .githooks
 
 COMMIT=$(git rev-parse HEAD)
-rm -f "$FEES"
 
 for role in deployer governance operator issuer owner payee contractor site-inspector m0-inspector-1 m0-inspector-2; do
   ensure_identity "$role"
