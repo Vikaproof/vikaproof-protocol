@@ -47,7 +47,7 @@ DEPLOYER=$(addr deployer)
 
 # ---------------------------------------------------------------- build and upload
 log "building the release Wasm"
-stellar contract build >/dev/null
+stellar contract build >/dev/null 2>&1 || die "build failed (run stellar contract build)"
 # macOS ships bash 3.2 (no associative arrays), so each contract has its own variables.
 wasm_hash() { shasum -a 256 "$WASM_DIR/$1.wasm" | cut -d' ' -f1; }
 H_REGISTRY=$(wasm_hash attestation_registry)
@@ -55,7 +55,7 @@ H_SITES=$(wasm_hash site_registry)
 H_FACTORY=$(wasm_hash project_factory)
 H_ESCROW=$(wasm_hash project_escrow)
 upload() {
-  if stellar ledger entry fetch contract-code --wasm-hash "$2" "${NET[@]}" >/dev/null 2>&1; then
+  if entry_exists contract-code --wasm-hash "$2"; then
     log "$1 code already uploaded ($2)"
   else
     send "upload $1" deployer soroban contract upload --wasm "$WASM_DIR/$1.wasm"
@@ -103,17 +103,17 @@ init project_factory "$FACTORY" --governance "$GOV" --registry "$REGISTRY" --sit
 log "issuing $VUSD_CODE with the revocable flag"
 send "issuer: set revocable" issuer classic tx new set-options --set-revocable
 VUSD=$(stellar contract id asset --asset "$VUSD_CODE:$ISSUER" "${NET[@]}")
-if ! stellar ledger entry fetch contract-data --contract "$VUSD" --instance "${NET[@]}" >/dev/null 2>&1; then
+if ! entry_exists contract-data --contract "$VUSD" --instance; then
   send "deploy $VUSD_CODE token" deployer soroban contract asset deploy --asset "$VUSD_CODE:$ISSUER"
 fi
 USDC=$(stellar contract id asset --asset "USDC:$USDC_ISSUER" "${NET[@]}")
-if ! stellar ledger entry fetch contract-data --contract "$USDC" --instance "${NET[@]}" >/dev/null 2>&1; then
+if ! entry_exists contract-data --contract "$USDC" --instance; then
   send "deploy USDC token" deployer soroban contract asset deploy --asset "USDC:$USDC_ISSUER"
 fi
 call "allow $VUSD_CODE" governance "$FACTORY" set_token_allowed --token "$VUSD" --allowed true
 call "allow USDC" governance "$FACTORY" set_token_allowed --token "$USDC" --allowed true
 OWNER=$(addr owner)
-if ! stellar ledger entry fetch trustline --account "$OWNER" --asset "USDC:$USDC_ISSUER" "${NET[@]}" >/dev/null 2>&1; then
+if ! entry_exists trustline --account "$OWNER" --asset "USDC:$USDC_ISSUER"; then
   send "owner: USDC trustline" owner classic tx new change-trust --line "USDC:$USDC_ISSUER"
 fi
 

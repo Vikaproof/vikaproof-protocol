@@ -139,5 +139,14 @@ call() {
   send "$label" "$source" soroban contract invoke --id "$id" -- "$@"
 }
 
+# True if `stellar ledger entry fetch <args>` finds the entry (the command succeeds with
+# an empty list when it doesn't).
+#   entry_exists contract-code --wasm-hash <hash>
+entry_exists() {
+  local n
+  n=$(stellar ledger entry fetch "$@" "${NET[@]}" --output json 2>/dev/null | jq '.entries | length' 2>/dev/null || echo 0)
+  [ "${n:-0}" -gt 0 ]
+}
+
 # 32 random bytes as hex.
 random_hex32() { openssl rand -hex 32; }
