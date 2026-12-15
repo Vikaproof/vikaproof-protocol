@@ -91,7 +91,9 @@ send() {
   err=$(mktemp)
   out=$(stellar "${cmd[@]}" 2>"$err") || status=$?
   local hash
-  hash=$(grep -o 'Transaction hash is [0-9a-f]\{64\}' "$err" | tail -1 | awk '{print $4}' || true)
+  # The CLI logs the hash as "Transaction hash is <hash>", "Signing transaction: <hash>"
+  # or in an explorer link ".../tx/<hash>", depending on the command.
+  hash=$(grep -oE '(Transaction hash is |Signing transaction: |/tx/)[0-9a-f]{64}' "$err" | tail -1 | grep -oE '[0-9a-f]{64}' || true)
   if [ $status -ne 0 ] || [ -z "$hash" ]; then
     cat "$err" >&2
     rm -f "$err"
