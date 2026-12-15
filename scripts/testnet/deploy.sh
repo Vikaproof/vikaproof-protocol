@@ -58,7 +58,7 @@ upload() {
   if entry_exists contract-code --wasm-hash "$2"; then
     log "$1 code already uploaded ($2)"
   else
-    send "upload $1" deployer soroban contract upload --wasm "$WASM_DIR/$1.wasm"
+    send "upload $1" deployer contract upload --wasm "$WASM_DIR/$1.wasm"
   fi
 }
 upload attestation_registry "$H_REGISTRY"
@@ -72,7 +72,7 @@ deploy() {
   local salt id
   salt=$(random_hex32)
   id=$(stellar contract id wasm --salt "$salt" --source-account vikaproof-deployer "${NET[@]}")
-  send "deploy $1" deployer soroban contract deploy --wasm-hash "$2" --salt "$salt"
+  send "deploy $1" deployer contract deploy --wasm-hash "$2" --salt "$salt" >/dev/null
   echo "$id"
 }
 REGISTRY=$(deploy attestation_registry "$H_REGISTRY")
@@ -91,7 +91,7 @@ init() {
     die "$label was initialised by someone else between deploy and init (AlreadyInitialized). Nothing was recorded. Rerun with: just deploy-testnet --force (fresh salts give new addresses)."
   fi
   [ -z "$e" ] || die "$label init would fail: $e"
-  call "init $label" governance "$id" init "$@"
+  call "init $label" governance "$id" init "$@" >/dev/null
 }
 init attestation_registry "$REGISTRY" --governance "$GOV" --operator "$OPERATOR" \
   --factory "$FACTORY" --site_registry "$SITES" --assignment_ttl "$ASSIGNMENT_TTL"
@@ -101,20 +101,20 @@ init project_factory "$FACTORY" --governance "$GOV" --registry "$REGISTRY" --sit
 
 # ---------------------------------------------------------------- tokens
 log "issuing $VUSD_CODE with the revocable flag"
-send "issuer: set revocable" issuer classic tx new set-options --set-revocable
+send "issuer: set revocable" issuer tx new set-options --set-revocable
 VUSD=$(stellar contract id asset --asset "$VUSD_CODE:$ISSUER" "${NET[@]}")
 if ! entry_exists contract-data --contract "$VUSD" --instance; then
-  send "deploy $VUSD_CODE token" deployer soroban contract asset deploy --asset "$VUSD_CODE:$ISSUER"
+  send "deploy $VUSD_CODE token" deployer contract asset deploy --asset "$VUSD_CODE:$ISSUER"
 fi
 USDC=$(stellar contract id asset --asset "USDC:$USDC_ISSUER" "${NET[@]}")
 if ! entry_exists contract-data --contract "$USDC" --instance; then
-  send "deploy USDC token" deployer soroban contract asset deploy --asset "USDC:$USDC_ISSUER"
+  send "deploy USDC token" deployer contract asset deploy --asset "USDC:$USDC_ISSUER"
 fi
-call "allow $VUSD_CODE" governance "$FACTORY" set_token_allowed --token "$VUSD" --allowed true
-call "allow USDC" governance "$FACTORY" set_token_allowed --token "$USDC" --allowed true
+call "allow $VUSD_CODE" governance "$FACTORY" set_token_allowed --token "$VUSD" --allowed true >/dev/null
+call "allow USDC" governance "$FACTORY" set_token_allowed --token "$USDC" --allowed true >/dev/null
 OWNER=$(addr owner)
 if ! entry_exists trustline --account "$OWNER" --asset "USDC:$USDC_ISSUER"; then
-  send "owner: USDC trustline" owner classic tx new change-trust --line "USDC:$USDC_ISSUER"
+  send "owner: USDC trustline" owner tx new change-trust --line "USDC:$USDC_ISSUER"
 fi
 
 # ---------------------------------------------------------------- read back and check

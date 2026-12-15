@@ -70,55 +70,41 @@ simulate_error() {
   stellar contract invoke "${NET[@]}" --source "vikaproof-$source" --id "$id" --send=no -- "$@" 2>&1 >/dev/null | grep -o 'Error(Contract, #[0-9]*)' | head -1 || true
 }
 
-# Sends a transaction built by `stellar <cmd...> --build-only` (Soroban) or by
-# `stellar tx new ...` (classic), signed by `vikaproof-<source>`, and records its fees in
-# $FEES under <label>. Fails loudly if simulation or submission fails.
-#   send <label> <source role> soroban|classic <stellar args...>
+# Sends a transaction with `stellar <args...>`, signed by `vikaproof-<source>`, prints
+# its return value (if any) on stdout, and records its fees in $FEES under <label>: the
+# proposed fee (the simulated resource fee plus the inclusion fee) and the fee charged.
+# Fails loudly if the call fails.
+#   send <label> <source role> <stellar args...>
 send() {
-  local label=$1 source=$2 kind=$3
-  shift 3
-  local key="vikaproof-$source" xdr err
+  local label=$1 source=$2
+  shift 2
+  local key="vikaproof-$source"
   # Options go before a `--` separator (which starts the contract function's arguments).
   local before=() after=() seen=0
   for a in "$@"; do
     if [ $seen -eq 0 ] && [ "$a" = "--" ]; then seen=1; continue; fi
     if [ $seen -eq 0 ]; then before+=("$a"); else after+=("$a"); fi
   done
-  local cmd=("${before[@]}" --source "$key" "${NET[@]}" --build-only)
+  local cmd=("${before[@]}" --source "$key" "${NET[@]}")
   [ $seen -eq 1 ] && cmd+=(-- "${after[@]}")
+  local out err status=0
   err=$(mktemp)
-  if ! xdr=$(stellar "${cmd[@]}" 2>"$err"); then
+  out=$(stellar "${cmd[@]}" 2>"$err") || status=$?
+  local hash
+  hash=$(grep -o 'Transaction hash is [0-9a-f]\{64\}' "$err" | tail -1 | awk '{print $4}' || true)
+  if [ $status -ne 0 ] || [ -z "$hash" ]; then
     cat "$err" >&2
     rm -f "$err"
-    die "$label: building the transaction failed"
-  fi
-  if [ "$kind" = soroban ]; then
-    if ! xdr=$(echo "$xdr" | stellar tx simulate "${NET[@]}" --source-account "$key" 2>"$err"); then
-      cat "$err" >&2
-      rm -f "$err"
-      die "$label: simulation failed"
-    fi
+    die "$label failed"
   fi
   rm -f "$err"
-  local signed hash
-  signed=$(echo "$xdr" | stellar tx sign --sign-with-key "$key" "${NET[@]}" 2>/dev/null)
-  hash=$(echo "$signed" | stellar tx hash "${NET[@]}")
-  local out
-  out=$(echo "$signed" | stellar tx send "${NET[@]}" 2>&1 || true)
-  if ! echo "$out" | grep -q '"status": *"SUCCESS"\|"status":"SUCCESS"'; then
-    # The send may have failed in transit after the network accepted it: check before
-    # reporting failure, and never resend a transaction that might have landed.
-    sleep 6
-    if ! stellar tx fetch fee --hash "$hash" "${NET[@]}" --output json >/dev/null 2>&1; then
-      echo "$out" >&2
-      die "$label: submission failed ($hash)"
-    fi
-  fi
   local fee ledger
   fee=$(stellar tx fetch fee --hash "$hash" "${NET[@]}" --output json)
   ledger=$(stellar tx fetch --hash "$hash" "${NET[@]}" --output json | jq '.ledger')
   record_fee "$label" "$hash" "$ledger" "$fee"
-  log "$label: ok (charged $(echo "$fee" | jq '.charged.fee') stroops, $hash)"
+  log "$label: ok (charged $(echo "$fee" | jq '.charged.fee') stroops)"
+  [ -n "$out" ] && echo "$out"
+  return 0
 }
 
 record_fee() {
@@ -136,7 +122,7 @@ record_fee() {
 call() {
   local label=$1 source=$2 id=$3
   shift 3
-  send "$label" "$source" soroban contract invoke --id "$id" -- "$@"
+  send "$label" "$source" contract invoke --id "$id" -- "$@"
 }
 
 # True if `stellar ledger entry fetch <args>` finds the entry (the command succeeds with
