@@ -10,7 +10,10 @@ NET=(--network testnet)
 RPC_URL="https://soroban-testnet.stellar.org"
 DEPLOYMENT="$ROOT/deployments/testnet.json"
 FEES="$ROOT/deployments/testnet-fees.json"
+# Used by the scripts that source this file.
+# shellcheck disable=SC2034
 PROJECTS="$ROOT/deployments/testnet-projects.json"
+# shellcheck disable=SC2034
 WASM_DIR="$ROOT/target/wasm32v1-none/release"
 
 log() { printf '\033[1m==>\033[0m %s\n' "$*" >&2; }
