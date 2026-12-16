@@ -6,8 +6,36 @@
 # each project's instance and milestone entries (projects listed in
 # deployments/testnet-projects.json). Sites, inspectors, assignments and attestations
 # need key discovery from events and are left to the production keeper.
+#
+# Transactions are paid by identity `vikaproof-$KEEPER_ROLE` (default `keeper`, a
+# dedicated testnet-only key; the weekly GitHub Action imports it from the
+# TESTNET_KEEPER_SECRET secret). The run fails if that account holds less than
+# KEEPER_MIN_XLM (default 200), before and after extending, so it gets topped up in time.
 source "$(dirname "$0")/lib.sh"
 [ -f "$DEPLOYMENT" ] || die "no $DEPLOYMENT; run just deploy-testnet first"
+
+KEEPER_ROLE=${KEEPER_ROLE:-keeper}
+KEEPER_MIN_XLM=${KEEPER_MIN_XLM:-200}
+stellar keys address "vikaproof-$KEEPER_ROLE" >/dev/null 2>&1 ||
+  die "no identity vikaproof-$KEEPER_ROLE (locally: stellar keys generate vikaproof-$KEEPER_ROLE --network testnet --fund)"
+KEEPER=$(addr "$KEEPER_ROLE")
+EXPECTED=$(field '.keys.keeper // empty')
+if [ "$KEEPER_ROLE" = keeper ] && [ -n "$EXPECTED" ] && [ "$KEEPER" != "$EXPECTED" ]; then
+  die "vikaproof-keeper is $KEEPER but deployments/testnet.json names $EXPECTED"
+fi
+xlm_balance() {
+  stellar ledger entry fetch account --account "$KEEPER" "${NET[@]}" --output json |
+    jq -r '.entries[0].val.account.balance | tonumber / 10000000 | floor'
+}
+check_balance() {
+  local xlm
+  xlm=$(xlm_balance)
+  log "keeper $KEEPER holds $xlm XLM"
+  if [ "$xlm" -lt "$KEEPER_MIN_XLM" ]; then
+    die "keeper balance $xlm XLM is below $KEEPER_MIN_XLM XLM: top up $KEEPER (Friendbot: curl 'https://friendbot.stellar.org/?addr=$KEEPER')"
+  fi
+}
+check_balance
 
 TARGET=$((120 * 17280))   # BUMP_AMOUNT
 BELOW=$((60 * 17280))     # extend anything under this
@@ -29,7 +57,7 @@ keep() {
   local ttl
   ttl=$(ttl_of "${fetch[@]}")
   if [ "$ttl" -lt "$BELOW" ]; then
-    send "keeper: $label" deployer contract extend "${ext[@]}" --durability persistent --ledgers-to-extend "$TARGET" >/dev/null
+    send "keeper: $label" "$KEEPER_ROLE" contract extend "${ext[@]}" --durability persistent --ledgers-to-extend "$TARGET" >/dev/null
     extended=$((extended + 1))
   else
     log "keeper: $label has $((ttl / 17280)) days left, skipped"
@@ -56,3 +84,13 @@ for row in $(jq -c '.projects[]' "$PROJECTS"); do
   done
 done
 log "keeper: $extended extended, $skipped had enough time left"
+check_balance
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### Testnet keeper"
+    echo
+    echo "- Entries extended: $extended"
+    echo "- Entries with enough time left: $skipped"
+    echo "- Keeper \`$KEEPER\` balance: $(xlm_balance) XLM (minimum $KEEPER_MIN_XLM)"
+  } >>"$GITHUB_STEP_SUMMARY"
+fi

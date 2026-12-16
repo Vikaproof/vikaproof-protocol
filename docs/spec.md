@@ -689,6 +689,7 @@ Owners and inspectors use passkey smart accounts built on audited OpenZeppelin c
 - A smart account cannot pay its own fees. Use OpenZeppelin Relayer, self-hosted, or OpenZeppelin's managed Stellar Channels service. Stellar's docs list it as the replacement for Launchtube, which has been discontinued.
 - The relayer wraps each transaction in a fee-bump and pays the XLM. Users never hold XLM.
 - Rate-limit the relayer per user and per contract so nobody can drain its XLM balance.
+- Cap the fee the relayer sponsors: it refuses any transaction whose simulated fee is above the cap (start at 5 XLM). Ordinary calls cost well under 1 XLM on testnet, but the first call that finds a contract's code or instance entry under 30 days extends it and pays the rent, tens of XLM for a code entry (see `docs/fees.md`). When a transaction trips the cap because code or instance entries are due, the relayer runs the keeper first, so the extension is paid by the keeper, and retries the simulation.
 
 **Operator and governance keys**
 
@@ -735,6 +736,7 @@ The timelock spec must cover, before mainnet:
 - That the Factory's fixed escrow Wasm hash can change only through a timelocked Factory upgrade, and how that is announced.
 - Governance key rotation, which is handled at the account level (see Keys), reviewed together with upgrades.
 - Whether there is any emergency path besides pause (the current answer is no).
+- Compare testnet's and mainnet's network fee settings (read-only, `stellar network settings`) and re-estimate the fee table in `docs/fees.md` and the keeper's budget for mainnet.
 - The Attestation Registry, Site Registry and Project Factory move from `init` to `__constructor`, so deployment and initialisation are one atomic step and nobody can initialise a freshly deployed contract with their own governance address. Their addresses are precomputed from the deployer and salts, so each constructor can take the others' addresses. The escrow is unaffected: only the Factory can initialise it, and does so in the same call that deploys it.
 
 **Keys**

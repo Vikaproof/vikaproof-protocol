@@ -17,7 +17,7 @@ One file per network with everything needed to talk to the deployed contracts.
 | `ledger`, `deployed_at` | When the deployment was recorded |
 | `contracts` | Addresses of the Attestation Registry, Site Registry and Project Factory |
 | `wasm_hashes` | SHA-256 of each release Wasm, including the escrow code the Factory deploys |
-| `keys` | Public keys of governance, the operator, the deployer and the VUSD issuer |
+| `keys` | Public keys of governance, the operator, the deployer, the VUSD issuer and the keeper |
 | `settings` | `payee_delay`, `ready_timeout` (Factory) and `assignment_ttl` (registry), in seconds |
 | `allowed_tokens` | The tokens on the Factory's allowlist: our test asset VUSD (revocable, so the issuer can block a payee) and Circle's testnet USDC |
 
@@ -33,7 +33,7 @@ every 2 hours; the account needs a USDC trustline first).
 ## Keys
 
 The scripts use Stellar CLI identities named `vikaproof-<role>` (deployer, governance,
-operator, issuer, owner, payee, contractor and three inspectors), created and funded with
+operator, issuer, keeper, owner, payee, contractor and three inspectors), created and funded with
 Friendbot on first use. Testnet governance is a single key, which the spec allows on
 testnet only. The scripts print public keys only (`stellar keys address`); secrets stay in
 the CLI's config directory and must never be committed. A pre-commit hook
@@ -78,7 +78,7 @@ Testnet settings: `payee_delay` 120 s, `ready_timeout` 300 s, `assignment_ttl` 3
 just smoke-testnet        # scenario 1 with real G... accounts, about 5.5 minutes
 just fees-testnet         # create_project and submit_attestation at 64 milestones, rent of extensions
 just fees-report          # rewrite docs/fees.md from testnet-fees.json
-just keeper-testnet       # extend instance, code and project entries under 60 days to 120 days
+just keeper-testnet       # extend instance, code and project entries under 60 days to 120 days (also weekly in CI)
 ```
 
 The smoke test registers a site, has it checked and graded, creates a project with one
@@ -86,6 +86,29 @@ The smoke test registers a site, has it checked and graded, creates a project wi
 has two inspectors pass it, checks that release fails before the window ends, waits,
 releases, and checks that the owner paid 4,000 VUSD, the payee received it, the escrow is
 empty and each inspector's `jobs_done` went up by one.
+
+## Keeper
+
+The contracts extend an entry's TTL when they touch it, but code and instance entries of
+quiet contracts, and the escrow code shared by every project, would eventually expire
+(`docs/fees.md` explains the cost). `.github/workflows/testnet-keeper.yml` runs
+`just keeper-testnet` every Monday at 06:17 UTC and on demand (Actions → Testnet keeper →
+Run workflow). It extends to 120 days any kept entry with under 60 days left: each shared
+contract's instance and code, the escrow code, and every project in
+`testnet-projects.json`.
+
+- **Key:** a dedicated testnet-only identity, `vikaproof-keeper`, whose public key is
+  `keys.keeper` in `testnet.json` (the script refuses to run with any other key). Its
+  secret is the Actions secret `TESTNET_KEEPER_SECRET`, set by piping
+  `stellar keys secret vikaproof-keeper` into `gh secret set`, so it was never printed or
+  written to disk. Never reuse it anywhere else.
+- **Balance:** the job fails, before and after extending, if the keeper holds under
+  200 XLM (`KEEPER_MIN_XLM`), with the Friendbot command to top it up. Friendbot funds
+  10,000 XLM; at about 67 XLM a month that lasts years.
+- **Locally:** `just keeper-testnet` uses the same identity from your Stellar CLI config.
+- **Rotating the key:** `stellar keys generate vikaproof-keeper --overwrite --network testnet --fund`,
+  update `keys.keeper` in `testnet.json`, then
+  `stellar keys secret vikaproof-keeper | gh secret set TESTNET_KEEPER_SECRET`.
 
 ## After a testnet reset
 

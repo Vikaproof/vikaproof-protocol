@@ -54,6 +54,7 @@ This document will grow into the threat model handed to auditors, extended with 
 | T-20 | Someone deploys at an owner's precomputed escrow address first, so the owner's `create_project` fails or a look-alike sits at the address the owner's app expects | The Factory deploys with contract salt `sha256(owner.to_xdr() ‖ salt)`, so another owner's same `salt` gives another address, and only the Factory can deploy at its own derived addresses; a repeat by the same owner fails with `ProjectExists` before deploying | — | `project_address_mixes_the_owner_into_the_salt`, `the_same_owner_and_salt_twice_fails_with_project_exists` |
 | T-21 | Governance key lost or compromised | Mainnet governance is a multisig account (for example 2-of-3 signers held by different people, or an audited smart account); a lost or compromised key is replaced by changing the account's signers, which keeps the address every contract and escrow stores. No `set_governance`, by design. Testnet may use a single key. Governance still can't move escrowed funds (I-6) | I-6 | Operational: deployment checklist. Contracts: governance-only functions have wrong-signer tests in every contract |
 | T-22 | Uninitialised contract hijacked between deploy and init: `governance` is an argument to `init`, so whoever calls it first names themselves governance | Deployment: fresh random salts on every run, a failed `init` (`AlreadyInitialized`) is fatal, and nothing is recorded in `deployments/testnet.json` until every config has been read back and names our keys and cross-references, so a hijacked contract is never used. Before mainnet: the shared contracts move to `__constructor`, making deploy and init one atomic step. The escrow isn't exposed: the Factory deploys and initialises it in one call | — | `scripts/testnet/deploy.sh` (read-back checks); `init_twice_fails_with_already_initialized_before_auth` in each contract |
+| T-23 | A sponsored transaction pays a large one-off rent charge: the first call that finds a contract's code or instance entry under 30 days extends it to 120 days, which costs tens of XLM for a code entry, and the relayer would pay it | The relayer refuses any transaction whose simulated fee exceeds a cap (start at 5 XLM); when code or instance entries are the cause, it runs the keeper first and retries. The weekly keeper (`.github/workflows/testnet-keeper.yml`) extends code and instance entries before they fall under 30 days | — | Operational: `docs/fees.md` (measured rent), `just keeper-testnet`; relayer cap: TODO (relayer) |
 
 ## Known gaps and open items
 
@@ -68,7 +69,8 @@ This document will grow into the threat model handed to auditors, extended with 
 ## Off-chain threats (to be written)
 
 - Relayer XLM drain; rate limits per user and per contract
-- Keeper failure (missed releases, TTL expiry)
+- Keeper failure (missed releases, TTL expiry). The testnet keeper runs weekly and fails loudly when its balance is under 200 XLM; mainnet needs the same alerting
+- Relayer paying one-off rent charges (T-23): fee cap plus keeper-first retry
 - Operator / governance key compromise and rotation procedure
 - Inspector evidence forgery (GPS spoofing, replayed media); challenge-code handling
 - Payout partner failure or mismatched payout references
