@@ -4,6 +4,18 @@ use soroban_sdk::{contracttype, Address, BytesN};
 
 pub use vikaproof_shared::types::{Tier, Verdict};
 
+/// Registry configuration, assembled from instance storage by `get_config`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegistryConfig {
+    pub governance: Address,
+    pub operator: Address,
+    pub factory: Address,
+    pub site_registry: Address,
+    /// Seconds an assignment stays valid.
+    pub assignment_ttl: u64,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Inspector {
@@ -27,7 +39,8 @@ pub struct Assignment {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Attestation {
-    pub escrow: Address,
+    /// The Project Escrow or the Site Registry the attestation is for.
+    pub target: Address,
     pub milestone_id: u32,
     pub inspector: Address,
     pub verdict: Verdict,

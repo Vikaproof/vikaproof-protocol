@@ -2,8 +2,9 @@ name: CI
 
 on:
   pull_request:
+    branches: [main, develop]
   push:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read
@@ -25,23 +26,17 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Secret scan
+        run: scripts/check-secrets.sh
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  # Builds the Wasm first: the Factory and integration tests deploy the real escrow Wasm,
+  # so no test is skipped for want of it.
   test:
     name: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Test
-        run: cargo test --workspace
-
-  build:
-    name: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +48,12 @@ jobs:
       - uses: stellar/stellar-cli@v30.0.1
       - name: Build contracts
         run: stellar contract build
+      - name: Test
+        run: cargo test --workspace
+      # Fails if any measured call uses more than half of any mainnet per-transaction
+      # limit.
+      - name: Cost checks
+        run: cargo test -p integration-tests -- --ignored --nocapture --test-threads=1
       - name: Wasm sizes
         run: |
           ls -l target/wasm32v1-none/release/*.wasm

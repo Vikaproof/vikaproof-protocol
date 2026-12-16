@@ -1,0 +1,1918 @@
+{
+  "addresses": {
+    "contractor": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
+    "escrow": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6",
+    "factory": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+    "governance": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4",
+    "m0_inspector_1": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
+    "m0_inspector_2": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4BV5",
+    "m1_inspector_1": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZMN",
+    "m1_inspector_2": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA6J5N",
+    "m1_inspector_3": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABB6KO",
+    "owner": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+    "payee": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON",
+    "registry": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+    "site_inspector": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N",
+    "sites": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+    "token": "CDS3FDGQ4JA2V3F26Y4BMWWJEC5TT26RJBN7KIQKUMVO2MAOCMDTSZ7A"
+  },
+  "events": [
+    {
+      "contract": "token",
+      "data": {
+        "i128": "55000000000"
+      },
+      "step": "mint",
+      "topics": [
+        {
+          "symbol": "mint"
+        },
+        {
+          "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+        },
+        {
+          "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPP4V"
+        }
+      ]
+    },
+    {
+      "contract": "sites",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "index"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "owner"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "site_id"
+            },
+            "val": {
+              "bytes": "5531f187c32c2d1ba3a3766f525593d90f62e38fe77a33dfcc4f7b897a9f6fca"
+            }
+          }
+        ]
+      },
+      "step": "register_site",
+      "topics": [
+        {
+          "symbol": "sites"
+        },
+        {
+          "symbol": "site_registered"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+            }
+          },
+          {
+            "key": {
+              "symbol": "tier"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Professional"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "register_inspector",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "inspector_registered"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+            }
+          },
+          {
+            "key": {
+              "symbol": "is_recheck"
+            },
+            "val": {
+              "bool": false
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+            }
+          }
+        ]
+      },
+      "step": "assign",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "assigned"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "1"
+            }
+          },
+          {
+            "key": {
+              "symbol": "evidence_hash"
+            },
+            "val": {
+              "bytes": "3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          },
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "attested"
+        }
+      ]
+    },
+    {
+      "contract": "sites",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "1"
+            }
+          },
+          {
+            "key": {
+              "symbol": "recorded"
+            },
+            "val": {
+              "bool": true
+            }
+          },
+          {
+            "key": {
+              "symbol": "site_id"
+            },
+            "val": {
+              "bytes": "5531f187c32c2d1ba3a3766f525593d90f62e38fe77a33dfcc4f7b897a9f6fca"
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "sites"
+        },
+        {
+          "symbol": "site_attested"
+        }
+      ]
+    },
+    {
+      "contract": "sites",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_ids"
+            },
+            "val": {
+              "vec": [
+                {
+                  "u64": "1"
+                }
+              ]
+            }
+          },
+          {
+            "key": {
+              "symbol": "grade"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Approved"
+                }
+              ]
+            }
+          },
+          {
+            "key": {
+              "symbol": "site_id"
+            },
+            "val": {
+              "bytes": "5531f187c32c2d1ba3a3766f525593d90f62e38fe77a33dfcc4f7b897a9f6fca"
+            }
+          }
+        ]
+      },
+      "step": "record_grade",
+      "topics": [
+        {
+          "symbol": "sites"
+        },
+        {
+          "symbol": "site_graded"
+        }
+      ]
+    },
+    {
+      "contract": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "count"
+            },
+            "val": {
+              "u32": 2
+            }
+          },
+          {
+            "key": {
+              "symbol": "first_id"
+            },
+            "val": {
+              "u32": 0
+            }
+          }
+        ]
+      },
+      "step": "create_project",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "milestones_added"
+        }
+      ]
+    },
+    {
+      "contract": "factory",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "escrow"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "owner"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "site_id"
+            },
+            "val": {
+              "bytes": "5531f187c32c2d1ba3a3766f525593d90f62e38fe77a33dfcc4f7b897a9f6fca"
+            }
+          },
+          {
+            "key": {
+              "symbol": "token"
+            },
+            "val": {
+              "address": "CDS3FDGQ4JA2V3F26Y4BMWWJEC5TT26RJBN7KIQKUMVO2MAOCMDTSZ7A"
+            }
+          }
+        ]
+      },
+      "step": "create_project",
+      "topics": [
+        {
+          "symbol": "factory"
+        },
+        {
+          "symbol": "project_created"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "ids"
+            },
+            "val": {
+              "vec": [
+                {
+                  "u32": 0
+                },
+                {
+                  "u32": 1
+                }
+              ]
+            }
+          },
+          {
+            "key": {
+              "symbol": "total"
+            },
+            "val": {
+              "i128": "55000000000"
+            }
+          }
+        ]
+      },
+      "step": "fund",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "funded"
+        }
+      ]
+    },
+    {
+      "contract": "token",
+      "data": {
+        "i128": "55000000000"
+      },
+      "step": "fund",
+      "topics": [
+        {
+          "symbol": "transfer"
+        },
+        {
+          "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+        },
+        {
+          "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+        },
+        {
+          "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPP4V"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "ready_signer"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+            }
+          }
+        ]
+      },
+      "step": "mark_ready",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "ready"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "tier"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Professional"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "register_inspector",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "inspector_registered"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "is_recheck"
+            },
+            "val": {
+              "bool": false
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          }
+        ]
+      },
+      "step": "assign",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "assigned"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "2"
+            }
+          },
+          {
+            "key": {
+              "symbol": "evidence_hash"
+            },
+            "val": {
+              "bytes": "3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          },
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "attested"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "2"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "passes"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "attestation_counted"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "window_ends_at"
+            },
+            "val": {
+              "u64": "1750259200"
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "review_started"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "reason_hash"
+            },
+            "val": {
+              "bytes": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d"
+            }
+          }
+        ]
+      },
+      "step": "challenge",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "challenged"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "ready_signer"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+            }
+          }
+        ]
+      },
+      "step": "mark_ready",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "ready"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZMN"
+            }
+          },
+          {
+            "key": {
+              "symbol": "tier"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Professional"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "register_inspector",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "inspector_registered"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZMN"
+            }
+          },
+          {
+            "key": {
+              "symbol": "is_recheck"
+            },
+            "val": {
+              "bool": false
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          }
+        ]
+      },
+      "step": "assign",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "assigned"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "3"
+            }
+          },
+          {
+            "key": {
+              "symbol": "evidence_hash"
+            },
+            "val": {
+              "bytes": "3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          },
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZMN"
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "attested"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "3"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "passes"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "attestation_counted"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "window_ends_at"
+            },
+            "val": {
+              "u64": "1750259200"
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "review_started"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "reason_hash"
+            },
+            "val": {
+              "bytes": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d"
+            }
+          }
+        ]
+      },
+      "step": "challenge",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "challenged"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4BV5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "tier"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Professional"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "register_inspector",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "inspector_registered"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4BV5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "is_recheck"
+            },
+            "val": {
+              "bool": true
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          }
+        ]
+      },
+      "step": "assign",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "assigned"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "4"
+            }
+          },
+          {
+            "key": {
+              "symbol": "evidence_hash"
+            },
+            "val": {
+              "bytes": "3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          },
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4BV5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "attested"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "4"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "passes"
+            },
+            "val": {
+              "u32": 2
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "attestation_counted"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "early"
+            },
+            "val": {
+              "bool": false
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 0
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "approved"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "amount"
+            },
+            "val": {
+              "i128": "15000000000"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "payee"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+            }
+          },
+          {
+            "key": {
+              "symbol": "payout_ref"
+            },
+            "val": {
+              "bytes": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+            }
+          }
+        ]
+      },
+      "step": "release",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "released"
+        }
+      ]
+    },
+    {
+      "contract": "token",
+      "data": {
+        "i128": "15000000000"
+      },
+      "step": "release",
+      "topics": [
+        {
+          "symbol": "transfer"
+        },
+        {
+          "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+        },
+        {
+          "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+        },
+        {
+          "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPP4V"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA6J5N"
+            }
+          },
+          {
+            "key": {
+              "symbol": "tier"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Professional"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "register_inspector",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "inspector_registered"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA6J5N"
+            }
+          },
+          {
+            "key": {
+              "symbol": "is_recheck"
+            },
+            "val": {
+              "bool": true
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          }
+        ]
+      },
+      "step": "assign",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "assigned"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "evidence_hash"
+            },
+            "val": {
+              "bytes": "3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          },
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA6J5N"
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Fail"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "attested"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "passes"
+            },
+            "val": {
+              "u32": 0
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Fail"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "attestation_counted"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "5"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "review_reset"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABB6KO"
+            }
+          },
+          {
+            "key": {
+              "symbol": "tier"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Professional"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "register_inspector",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "inspector_registered"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABB6KO"
+            }
+          },
+          {
+            "key": {
+              "symbol": "is_recheck"
+            },
+            "val": {
+              "bool": false
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          }
+        ]
+      },
+      "step": "assign",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "assigned"
+        }
+      ]
+    },
+    {
+      "contract": "registry",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "evidence_hash"
+            },
+            "val": {
+              "bytes": "3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          },
+          {
+            "key": {
+              "symbol": "inspector"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABB6KO"
+            }
+          },
+          {
+            "key": {
+              "symbol": "milestone_id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "target"
+            },
+            "val": {
+              "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "registry"
+        },
+        {
+          "symbol": "attested"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "attestation_id"
+            },
+            "val": {
+              "u64": "6"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "passes"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "verdict"
+            },
+            "val": {
+              "vec": [
+                {
+                  "symbol": "Pass"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "attestation_counted"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "window_ends_at"
+            },
+            "val": {
+              "u64": "1751727999"
+            }
+          }
+        ]
+      },
+      "step": "submit_attestation",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "review_started"
+        }
+      ]
+    },
+    {
+      "contract": "escrow",
+      "data": {
+        "map": [
+          {
+            "key": {
+              "symbol": "amount"
+            },
+            "val": {
+              "i128": "40000000000"
+            }
+          },
+          {
+            "key": {
+              "symbol": "id"
+            },
+            "val": {
+              "u32": 1
+            }
+          },
+          {
+            "key": {
+              "symbol": "payee"
+            },
+            "val": {
+              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+            }
+          },
+          {
+            "key": {
+              "symbol": "payout_ref"
+            },
+            "val": {
+              "bytes": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+            }
+          }
+        ]
+      },
+      "step": "release",
+      "topics": [
+        {
+          "symbol": "escrow"
+        },
+        {
+          "symbol": "released"
+        }
+      ]
+    },
+    {
+      "contract": "token",
+      "data": {
+        "i128": "40000000000"
+      },
+      "step": "release",
+      "topics": [
+        {
+          "symbol": "transfer"
+        },
+        {
+          "address": "CCYFLTIDGSTZSJOLNTZLDLKVNKHB5LXCTLRJTKITSPPC2534SCABINK6"
+        },
+        {
+          "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+        },
+        {
+          "string": "aaa:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPP4V"
+        }
+      ]
+    }
+  ],
+  "scenario": "challenge"
+}

@@ -6,9 +6,11 @@ Vikaproof is the product; the Vikaproof Protocol is its open-source on-chain lay
 
 ## Status
 
-**Specification and scaffold. Not deployed. Not audited.** Contract interfaces, types, storage keys and errors exist; function bodies are `todo!()` and are being implemented one feature per pull request. Do not use this code with real funds.
+**v0 contracts implemented and tested. Not deployed to mainnet. Not audited.** The Attestation Registry, Project Escrow, Project Factory and Site Registry are implemented against specification v0.3, with unit, randomised, integration and end-to-end tests. Do not use this code with real funds.
 
-The specification is the source of truth: [`docs/spec.md`](docs/spec.md).
+The specification (v0.3) is the source of truth: [`docs/spec.md`](docs/spec.md).
+
+Branches: `main` is production (released code only); `develop` is where development happens, and PRs target it.
 
 ## Repository layout
 

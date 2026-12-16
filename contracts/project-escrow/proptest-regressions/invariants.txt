@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 63a4097b1e6b5d8736ba49595f0bd9da4fb67496235d85d2fb263721a7ed0e4e # shrinks to Case { owner_balance_units: 5, first_payee_is_owner: false, lost_payee: false, schedule: [InputSpec { amount: 1, payee: 0, ready_signer: 0, passes: 1, short_window: false, long_window: false }], actions: [Drive(0, 0), Drive(0, 0), Drive(0, 59)] }
