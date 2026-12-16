@@ -1,0 +1,38 @@
+name: Testnet keeper
+
+# Extends the TTLs of the testnet deployment's instance, code and project entries
+# (scripts/testnet/keeper.sh). Paid by the dedicated testnet-only key in the
+# TESTNET_KEEPER_SECRET secret; fails if that account holds under 200 XLM.
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testnet-keeper
+  cancel-in-progress: false
+
+jobs:
+  keeper:
+    name: keeper
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # soroban-sdk 30 contracts need stellar-cli 30.
+      - uses: stellar/stellar-cli@v30.0.1
+      - uses: extractions/setup-just@v2
+      - name: Import the keeper key
+        env:
+          TESTNET_KEEPER_SECRET: ${{ secrets.TESTNET_KEEPER_SECRET }}
+        run: |
+          test -n "$TESTNET_KEEPER_SECRET" || { echo "::error::TESTNET_KEEPER_SECRET is not set"; exit 1; }
+          printf '%s' "$TESTNET_KEEPER_SECRET" | stellar keys add vikaproof-keeper --secret-key >/dev/null
+          echo "keeper: $(stellar keys address vikaproof-keeper)"
+      - name: Extend TTLs
+        env:
+          KEEPER_MIN_XLM: "200"
+        run: just keeper-testnet
