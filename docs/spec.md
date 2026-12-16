@@ -735,6 +735,7 @@ The timelock spec must cover, before mainnet:
 - That the Factory's fixed escrow Wasm hash can change only through a timelocked Factory upgrade, and how that is announced.
 - Governance key rotation, which is handled at the account level (see Keys), reviewed together with upgrades.
 - Whether there is any emergency path besides pause (the current answer is no).
+- The Attestation Registry, Site Registry and Project Factory move from `init` to `__constructor`, so deployment and initialisation are one atomic step and nobody can initialise a freshly deployed contract with their own governance address. Their addresses are precomputed from the deployer and salts, so each constructor can take the others' addresses. The escrow is unaffected: only the Factory can initialise it, and does so in the same call that deploys it.
 
 **Keys**
 
@@ -772,7 +773,7 @@ The protocol is ready when every invariant below is checked by automated tests, 
 | State machine | Random sequences of up to 40 actions across every escrow function, with right and wrong signers, an owner who is also a payee, blocked payees, direct token transfers, both pauses and time jumps to one second either side of every window and delay. After every step the contract must match a reference model exactly (the result of each call, every milestone, every balance, `get_parties`, the pause flag), a failed call must change nothing and emit nothing, and I-1 to I-7 and I-9 to I-11 are checked (I-8's conflict check itself is covered by the registry tests; the escrow side, `get_parties`, is compared with the model). At the end of each sequence every milestone holding money is driven to a final state and the escrow must hold only direct transfers, apart from the documented gap of a payee who has disappeared | `proptest`, `contracts/project-escrow/src/invariants.rs`: 256 cases in `just test` and CI, `just fuzz` for 5,000; failures are saved in `proptest-regressions/` and re-run first |
 | Time | Windows and delays at exactly the boundary, one second before, one second after | Ledger timestamp manipulation in tests |
 | Integration | Factory, escrow, registry and site registry together, with a real token contract; projects are created through the real Factory from the release escrow Wasm. End-to-end scenarios (happy path, refunds, challenges, re-checks, payee changes, an unpayable payee, builders, a site downgrade, conflicts of interest, a growing schedule, two projects) check every balance, the total supply and I-3 after each money-moving step, and three of them are recorded as event fixtures for the SDK in `sdk/fixtures/` | Integration test crate in the workspace. `just test` and CI build the Wasm first, so no test is skipped; `just fixtures` regenerates the event fixtures |
-| Testnet | The full flow with passkey accounts, the relayer and a mock partner | Scripts in `scripts/e2e` |
+| Testnet | Scenario 1 with real accounts and fee measurement now; later the full flow with passkey accounts, the relayer and a mock partner | `just smoke-testnet`, `just fees-testnet` (`scripts/testnet/`), results in `docs/fees.md` |
 | Budget | CPU and memory use of each function, with a regression check in CI | Soroban budget reports. `just cost` (in CI) runs `create_project` with `MAX_MILESTONES` milestones, and `assign` and `submit_attestation` on a project with `MAX_MILESTONES` milestones, with and without a pending payee change on each, against the release Wasm, plus a site check on a site holding `MAX_BUILDERS` builders and `MAX_SITE_ATTESTATIONS - 1` attestations, and fails above 50% of any mainnet per-transaction limit |
 
 Aim for full branch coverage of the escrow and registry before the audit.
@@ -797,7 +798,7 @@ cargo test --workspace          # unit, property and integration tests
 
 **Deploy to testnet**
 
-The contracts reference each other, so deploy all four first, then initialise them with each other's addresses.
+`just deploy-testnet` (`scripts/testnet/deploy.sh`, see `deployments/README.md`) runs these steps, records the result in `deployments/testnet.json` and checks every config. The contracts reference each other, so deploy all four first, then initialise them with each other's addresses. Until the shared contracts use constructors (see Governance > Timelock), anyone can call `init` on a freshly deployed contract and name their own governance, so a deployment must treat a failed `init` as fatal, use fresh salts, and record nothing until every config has been read back.
 
 ```bash
 stellar keys generate deployer --network testnet --fund

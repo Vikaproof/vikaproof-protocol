@@ -30,3 +30,27 @@ lint:
 # Format all code
 fmt:
     cargo fmt --all
+
+# Enable the pre-commit secret scan
+hooks:
+    git config core.hooksPath .githooks
+
+# Deploy to testnet and write deployments/testnet.json (--force replaces an existing deployment)
+deploy-testnet *args:
+    scripts/testnet/deploy.sh {{args}}
+
+# Run scenario 1 (happy path, two inspectors) on testnet, recording every fee
+smoke-testnet:
+    scripts/testnet/smoke.sh
+
+# Measure the worst-case fees on testnet (create_project and submit_attestation at 64 milestones)
+fees-testnet *args:
+    scripts/testnet/worst-case.sh {{args}}
+
+# Write docs/fees.md from deployments/testnet-fees.json
+fees-report:
+    scripts/testnet/fees-report.sh
+
+# Extend the TTLs of the deployed contracts' instance, code and project entries
+keeper-testnet:
+    scripts/testnet/keeper.sh

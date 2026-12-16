@@ -1,0 +1,704 @@
+{
+  "transactions": [
+    {
+      "label": "upload project_escrow",
+      "hash": "8f09ba64adbe77a082cb4a2d50f07cef010e391879e1753bcb575198a3e643bf",
+      "ledger": null,
+      "proposed": {
+        "fee": 67940813,
+        "resource_fee": 67940713,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 59080777,
+        "resource_fee": 59080677,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 81751,
+        "refundable_resource_fee": 58998926
+      }
+    },
+    {
+      "label": "upload attestation_registry",
+      "hash": "76df64dc9d11e91f1aeec389c9cc43eb8f603b6578d5b4582ce5a0e3a28e835d",
+      "ledger": null,
+      "proposed": {
+        "fee": 45022623,
+        "resource_fee": 45022523,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 39149861,
+        "resource_fee": 39149761,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 49744,
+        "refundable_resource_fee": 39100017
+      }
+    },
+    {
+      "label": "upload site_registry",
+      "hash": "4cb98b8ba998cbe5d93234c24ed6c2e06524a35662ec590c53962f6e10296d97",
+      "ledger": null,
+      "proposed": {
+        "fee": 43857237,
+        "resource_fee": 43857137,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 38136418,
+        "resource_fee": 38136318,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 48728,
+        "refundable_resource_fee": 38087590
+      }
+    },
+    {
+      "label": "upload project_factory",
+      "hash": "f9bc01f98ab6eb96b79afc40dfed580a78b8ff12533e564c531a6fa15602f3ba",
+      "ledger": null,
+      "proposed": {
+        "fee": 32649388,
+        "resource_fee": 32649288,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 28389729,
+        "resource_fee": 28389629,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 37294,
+        "refundable_resource_fee": 28352335
+      }
+    },
+    {
+      "label": "deploy attestation_registry",
+      "hash": "a3bfe8beede05744a07f38bf4ffd0cd925a3cfb6e630a04e145d9df55a9c8465",
+      "ledger": null,
+      "proposed": {
+        "fee": 54513,
+        "resource_fee": 54413,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 43637,
+        "resource_fee": 43537,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3290,
+        "refundable_resource_fee": 40247
+      }
+    },
+    {
+      "label": "deploy site_registry",
+      "hash": "6db242e070114b7fe177784fca0b34d93231f25225c1b61e1b4fca8b126cce18",
+      "ledger": null,
+      "proposed": {
+        "fee": 54533,
+        "resource_fee": 54433,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 43657,
+        "resource_fee": 43557,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3310,
+        "refundable_resource_fee": 40247
+      }
+    },
+    {
+      "label": "deploy project_factory",
+      "hash": "b7e2e0414efe401594d02a02d0b1567adbc21f36ffc9c26b0e5fe75de56eafc2",
+      "ledger": null,
+      "proposed": {
+        "fee": 54529,
+        "resource_fee": 54429,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 43653,
+        "resource_fee": 43553,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3306,
+        "refundable_resource_fee": 40247
+      }
+    },
+    {
+      "label": "init attestation_registry",
+      "hash": "67551ab1d76887d64bc7f61508ac57cd51494bc2ec0a16c476768533884681fa",
+      "ledger": null,
+      "proposed": {
+        "fee": 729473806,
+        "resource_fee": 729473706,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 634321684,
+        "resource_fee": 634321584,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3890,
+        "refundable_resource_fee": 634317694
+      }
+    },
+    {
+      "label": "init site_registry",
+      "hash": "369f5dd8b465dd43b6a66378e28d95e1b66511cc1d6e5f59dbc441bf532eb182",
+      "ledger": null,
+      "proposed": {
+        "fee": 709734259,
+        "resource_fee": 709734159,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 617156816,
+        "resource_fee": 617156716,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3598,
+        "refundable_resource_fee": 617153118
+      }
+    },
+    {
+      "label": "init project_factory",
+      "hash": "8f37d42345ca78a9e6e61dd95b4e3e78c2a883b09674ec2ae4e5c6d309290eb2",
+      "ledger": null,
+      "proposed": {
+        "fee": 529888103,
+        "resource_fee": 529888003,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 460769049,
+        "resource_fee": 460768949,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3908,
+        "refundable_resource_fee": 460765041
+      }
+    },
+    {
+      "label": "issuer: set revocable",
+      "hash": "0fd9bdd3ab68db440a619edbfed047ebf960eff36b37a8ecc5a93ce7f9d25964",
+      "ledger": null,
+      "proposed": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 0,
+        "refundable_resource_fee": 0
+      }
+    },
+    {
+      "label": "deploy VUSD token",
+      "hash": "c6baf9f97e31f3e6a5fcaaf9a797bb5c8740c220657dcc4ba23a42e86fd5f2f0",
+      "ledger": null,
+      "proposed": {
+        "fee": 213881,
+        "resource_fee": 213781,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 182147,
+        "resource_fee": 182047,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 2739,
+        "refundable_resource_fee": 179308
+      }
+    },
+    {
+      "label": "allow VUSD",
+      "hash": "44b8d884f3dbaa9ebd0da1c9f2d3ed6e4f0158c54410e32beef9d07e27114884",
+      "ledger": null,
+      "proposed": {
+        "fee": 983189,
+        "resource_fee": 983089,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 851206,
+        "resource_fee": 851106,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3475,
+        "refundable_resource_fee": 847631
+      }
+    },
+    {
+      "label": "allow USDC",
+      "hash": "267d7d3b0411f68d035da4e6fab273197556630c09a5ec5660eefcc32423fda3",
+      "ledger": null,
+      "proposed": {
+        "fee": 983189,
+        "resource_fee": 983089,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 851206,
+        "resource_fee": 851106,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3475,
+        "refundable_resource_fee": 847631
+      }
+    },
+    {
+      "label": "owner: USDC trustline",
+      "hash": "0cdd1281ab20242d74fcaf7f652fc6aa1d64eefa0277efcd2cee9d7277e871e5",
+      "ledger": null,
+      "proposed": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 0,
+        "refundable_resource_fee": 0
+      }
+    },
+    {
+      "label": "owner: VUSD trustline",
+      "hash": "53da4bd7eb99e06f501d7db8f7699704febcbc11310aa4a042bced2fa82e9c58",
+      "ledger": null,
+      "proposed": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 0,
+        "refundable_resource_fee": 0
+      }
+    },
+    {
+      "label": "payee: VUSD trustline",
+      "hash": "6dd473ee7b427171c7030de08cbbbde37ba88c4182457060a0f8487292d32001",
+      "ledger": null,
+      "proposed": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 100,
+        "resource_fee": 0,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 0,
+        "refundable_resource_fee": 0
+      }
+    },
+    {
+      "label": "issuer: mint 10,000 VUSD to owner",
+      "hash": "925166f0b964faa00f56960dfa3181ef5b033338c8e4d345a893b353d9fc628a",
+      "ledger": null,
+      "proposed": {
+        "fee": 9495,
+        "resource_fee": 9395,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 4583,
+        "resource_fee": 4483,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3984,
+        "refundable_resource_fee": 499
+      }
+    },
+    {
+      "label": "operator: register site-inspector",
+      "hash": "9c7a28141968aa7aecabd897c2df8c3c16dd6863c4f4a7579aa9f8613b2991a5",
+      "ledger": null,
+      "proposed": {
+        "fee": 2490306,
+        "resource_fee": 2490206,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 2161797,
+        "resource_fee": 2161697,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3886,
+        "refundable_resource_fee": 2157811
+      }
+    },
+    {
+      "label": "operator: register m0-inspector-1",
+      "hash": "b244e15302d19c56f44d0d1a806de36d5f9cc1a4178e307d5f4719e26ee2f70e",
+      "ledger": null,
+      "proposed": {
+        "fee": 2490306,
+        "resource_fee": 2490206,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 2161797,
+        "resource_fee": 2161697,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3886,
+        "refundable_resource_fee": 2157811
+      }
+    },
+    {
+      "label": "operator: register m0-inspector-2",
+      "hash": "c733e7e8b269843a6f8e3c0da3f5bc0dce8f6959a046a7391d7843d7ccca46ef",
+      "ledger": null,
+      "proposed": {
+        "fee": 2490306,
+        "resource_fee": 2490206,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 2161797,
+        "resource_fee": 2161697,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3886,
+        "refundable_resource_fee": 2157811
+      }
+    },
+    {
+      "label": "owner: register_site",
+      "hash": "d7bcb1879985197109a035c33a1e6360470ea73220cb780177f74d670d25c87a",
+      "ledger": null,
+      "proposed": {
+        "fee": 4561103,
+        "resource_fee": 4561003,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 3962879,
+        "resource_fee": 3962779,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 6874,
+        "refundable_resource_fee": 3955905
+      }
+    },
+    {
+      "label": "operator: assign site inspector",
+      "hash": "6470c0a99d0d536f898bd4b79c10e1a433d1afdeb7939dc1044f6f4775a66ee0",
+      "ledger": null,
+      "proposed": {
+        "fee": 2019250,
+        "resource_fee": 2019150,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 1752320,
+        "resource_fee": 1752220,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 4940,
+        "refundable_resource_fee": 1747280
+      }
+    },
+    {
+      "label": "site inspector: submit_attestation",
+      "hash": "346723163b88c1da15ceb618f377b13a3ec2fc17414637133c3ae83a1d76758a",
+      "ledger": null,
+      "proposed": {
+        "fee": 5926632,
+        "resource_fee": 5926532,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 5151170,
+        "resource_fee": 5151070,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 13591,
+        "refundable_resource_fee": 5137479
+      }
+    },
+    {
+      "label": "operator: record_grade",
+      "hash": "b534c45cf79cdf7c9386c2bac8b15e049604a7c1beb7ed8fd5c9ee4a882093d3",
+      "ledger": null,
+      "proposed": {
+        "fee": 9497,
+        "resource_fee": 9397,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 4566,
+        "resource_fee": 4466,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3850,
+        "refundable_resource_fee": 616
+      }
+    },
+    {
+      "label": "owner: create_project",
+      "hash": "15c801c74e2b6b36f02efe48fc1109970a613240c58edcc9d2b2107c9556da38",
+      "ledger": null,
+      "proposed": {
+        "fee": 1108959495,
+        "resource_fee": 1108959395,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 964310759,
+        "resource_fee": 964310659,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 10511,
+        "refundable_resource_fee": 964300148
+      }
+    },
+    {
+      "label": "owner: fund",
+      "hash": "061959dbb7a57c22e369284458193a487dd96fcedc38a460f5abdb213faea597",
+      "ledger": null,
+      "proposed": {
+        "fee": 429950,
+        "resource_fee": 429850,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 370871,
+        "resource_fee": 370771,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 9159,
+        "refundable_resource_fee": 361612
+      }
+    },
+    {
+      "label": "contractor: mark_ready",
+      "hash": "ab1c1d3f353996c369ced1f8e0ab1a2dc696b3bea702f3925d7d2064934bc16e",
+      "ledger": null,
+      "proposed": {
+        "fee": 8942,
+        "resource_fee": 8842,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 4037,
+        "resource_fee": 3937,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3487,
+        "refundable_resource_fee": 450
+      }
+    },
+    {
+      "label": "operator: assign m0-inspector-1",
+      "hash": "9ab040ce68879c89e655afe9a332bb66a48890cb4ddc6901bcf0b9da6a632aa7",
+      "ledger": null,
+      "proposed": {
+        "fee": 2019639,
+        "resource_fee": 2019539,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 1752709,
+        "resource_fee": 1752609,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 5329,
+        "refundable_resource_fee": 1747280
+      }
+    },
+    {
+      "label": "m0-inspector-1: submit_attestation",
+      "hash": "00568f236c055e8dfd1602becb8a51f108cf567e820cc0de10b11a378d6b089c",
+      "ledger": null,
+      "proposed": {
+        "fee": 5690256,
+        "resource_fee": 5690156,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 4945607,
+        "resource_fee": 4945507,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 13439,
+        "refundable_resource_fee": 4932068
+      }
+    },
+    {
+      "label": "operator: assign m0-inspector-2",
+      "hash": "a1ebec32579447fbb2726f4904b28663577bcaf3ecaef6784e6098ff086683e9",
+      "ledger": null,
+      "proposed": {
+        "fee": 2019639,
+        "resource_fee": 2019539,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 1752709,
+        "resource_fee": 1752609,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 5329,
+        "refundable_resource_fee": 1747280
+      }
+    },
+    {
+      "label": "m0-inspector-2: submit_attestation",
+      "hash": "3826bb78b66c98385502b10e463598a280bf719e9d394e2de0e30c4e0b46d0b3",
+      "ledger": null,
+      "proposed": {
+        "fee": 4508619,
+        "resource_fee": 4508519,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 3918102,
+        "resource_fee": 3918002,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 13482,
+        "refundable_resource_fee": 3904520
+      }
+    },
+    {
+      "label": "anyone (payee): release",
+      "hash": "4068e61b5afce61942f26cc133da829bbc934aab45281c14492c7cd3fb29d1af",
+      "ledger": null,
+      "proposed": {
+        "fee": 14142,
+        "resource_fee": 14042,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 9113,
+        "resource_fee": 9013,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 7743,
+        "refundable_resource_fee": 1270
+      }
+    },
+    {
+      "label": "worst case: create_project (64 milestones)",
+      "hash": "31a68c2877ad5dd79aa8b1f96abbee9090156740384849002cf4694c83a9375d",
+      "ledger": null,
+      "proposed": {
+        "fee": 318160226,
+        "resource_fee": 318160126,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 276676403,
+        "resource_fee": 276676303,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 218602,
+        "refundable_resource_fee": 276457701
+      }
+    },
+    {
+      "label": "worst case: fund milestone 63",
+      "hash": "6625d09f8ec871edc21dc9612e36ae0cf4f4520c939ed7940d2bab25718c1160",
+      "ledger": null,
+      "proposed": {
+        "fee": 430596,
+        "resource_fee": 430496,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 371433,
+        "resource_fee": 371333,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 9161,
+        "refundable_resource_fee": 362172
+      }
+    },
+    {
+      "label": "worst case: mark_ready 63",
+      "hash": "25d859cb128edfce7649d661a1f4bffb5299271dc4fc248be6a708e7fd2c7988",
+      "ledger": null,
+      "proposed": {
+        "fee": 8944,
+        "resource_fee": 8844,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 4039,
+        "resource_fee": 3939,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 3489,
+        "refundable_resource_fee": 450
+      }
+    },
+    {
+      "label": "worst case: assign (64 milestones)",
+      "hash": "9e7012b940cc3f54a85aaa67711186027cbd09e4dc96de34452db2aadb1d8d4b",
+      "ledger": null,
+      "proposed": {
+        "fee": 2039307,
+        "resource_fee": 2039207,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 1771259,
+        "resource_fee": 1771159,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 21159,
+        "refundable_resource_fee": 1750000
+      }
+    },
+    {
+      "label": "worst case: submit_attestation (64 milestones, no TTL due)",
+      "hash": "1e5ab68cdb7708b863d5a489dac1b74a0c6a8b7ba0905cc3f2bf32fe387d47a8",
+      "ledger": null,
+      "proposed": {
+        "fee": 5716236,
+        "resource_fee": 5716136,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 4969596,
+        "resource_fee": 4969496,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 29357,
+        "refundable_resource_fee": 4940139
+      }
+    },
+    {
+      "label": "extend: one milestone entry",
+      "hash": "c098f297a186a829667f5f2b4b31a4984296ede06415e1fe9d69121f297becd2",
+      "ledger": null,
+      "proposed": {
+        "fee": 2609146,
+        "resource_fee": 2609046,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 2264788,
+        "resource_fee": 2264688,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 1197,
+        "refundable_resource_fee": 2263491
+      },
+      "ledgers_added": 1036815
+    },
+    {
+      "label": "extend: escrow instance",
+      "hash": "bad64c4a83396dfbb51efc33c892654bf9eb97009d3e251c8cf204f33e70fdd6",
+      "ledger": null,
+      "proposed": {
+        "fee": 2343006,
+        "resource_fee": 2342906,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 2033349,
+        "resource_fee": 2033249,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 1118,
+        "refundable_resource_fee": 2032131
+      },
+      "ledgers_added": 1036817
+    },
+    {
+      "label": "extend: escrow code",
+      "hash": "58d086f1969ccdd6574385eb406fc0003c03b21ac3cd7ce5d72ffabcd482d5d4",
+      "ledger": null,
+      "proposed": {
+        "fee": 584175137,
+        "resource_fee": 584175037,
+        "inclusion_fee": 100
+      },
+      "charged": {
+        "fee": 507974818,
+        "resource_fee": 507974718,
+        "inclusion_fee": 100,
+        "non_refundable_resource_fee": 1093,
+        "refundable_resource_fee": 507973625
+      },
+      "ledgers_added": 1036881
+    }
+  ]
+}

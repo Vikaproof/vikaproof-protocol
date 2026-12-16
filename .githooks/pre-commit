@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Enabled with `just hooks` (or automatically by `just deploy-testnet`).
+exec "$(git rev-parse --show-toplevel)/scripts/check-secrets.sh" --staged

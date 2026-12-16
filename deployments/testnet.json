@@ -1,0 +1,46 @@
+{
+  "network": "testnet",
+  "network_passphrase": "Test SDF Network ; September 2015",
+  "rpc_url": "https://soroban-testnet.stellar.org",
+  "commit": "79f24c1faa90a0fabf7d0b9955dc0c5ca3b13618",
+  "ledger": 6270204,
+  "deployed_at": "2026-12-15T22:44:39Z",
+  "contracts": {
+    "attestation_registry": "CBEGGNVKKPXA7KJVZBHDKJCJCTPVGTAVNEJ5ULPFZTUXCKRYAY4VWYKL",
+    "site_registry": "CBTOKRVYCUQE6YWAZX5LYHLZJEKVK3FYFL72TBVAFW735FP4YIFUI2A5",
+    "project_factory": "CCFEYGUCGV2UCFFEJ3VBTNDCIFQNQPRTCT2LPNQLNUYLOMHGKVH6CBYH"
+  },
+  "wasm_hashes": {
+    "attestation_registry": "c0925492c106ba82e3945f9c1c9db2d9b3c4bacd784fdced725a88c988bae755",
+    "site_registry": "9856da91a3e0459742462551cbae92f30b70f132b99b9701b28dd1fa43f970f9",
+    "project_factory": "b2c48b00cbabeb398f949cde05638b4fdbbd24efd60915294898a41f8f7c783a",
+    "project_escrow": "59863a42aa7c2ac0d25284346d74031a11ed20f0de5fa191c5509162e6e96d92"
+  },
+  "keys": {
+    "governance": "GDVW6GZKHP3ZTDJIVRKBLMJWX7JWN5WW7QTXSWRM57RZRVS6HFZQSFET",
+    "operator": "GDY33Z3PCYXA6GP74JUER7XQBFJSYBOL5BXZTITNLKIZJKBYHTZMKOQR",
+    "deployer": "GCAUGDHFH2N3VLZILIMRGODAYDRVUM6U7WZCKPVUXBEREVSEFWTC4EMS",
+    "vusd_issuer": "GB55LRSWSAJBKKTIKFYSKUSZGBKZ5OXNFFFLKOX272QCLLRQK2N4Y5JX"
+  },
+  "settings": {
+    "payee_delay": 120,
+    "ready_timeout": 300,
+    "assignment_ttl": 3600
+  },
+  "allowed_tokens": [
+    {
+      "code": "VUSD",
+      "issuer": "GB55LRSWSAJBKKTIKFYSKUSZGBKZ5OXNFFFLKOX272QCLLRQK2N4Y5JX",
+      "contract": "CBIRL5M56XNNJC5735LGE7PFRF7A4XSOO4AR3HURARYAY3AEHSLT3CC2",
+      "decimals": 7,
+      "note": "test asset we issue; revocable"
+    },
+    {
+      "code": "USDC",
+      "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "contract": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "decimals": 7,
+      "note": "Circle testnet USDC"
+    }
+  ]
+}
