@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16 (testnet)
+
+First release: the four v0 contracts are complete and deployed to Stellar testnet. **Not audited and not on mainnet; don't use with real funds.**
+
+- **Contracts:** the Attestation Registry, Project Escrow, Project Factory and Site Registry are complete against specification v0.3 (`docs/spec.md`), with unit, auth, randomised (escrow invariants and liveness), integration and end-to-end tests, deliberate-break checks, and resource checks at the limits (`just cost`).
+- **Testnet deployment** (commit `79f24c1`, tag `testnet-2026-12-15`, details in `deployments/testnet.json`):
+
+  | Contract | Address | Wasm hash |
+  | --- | --- | --- |
+  | Attestation Registry | `CBEGGNVKKPXA7KJVZBHDKJCJCTPVGTAVNEJ5ULPFZTUXCKRYAY4VWYKL` | `c0925492c106ba82e3945f9c1c9db2d9b3c4bacd784fdced725a88c988bae755` |
+  | Site Registry | `CBTOKRVYCUQE6YWAZX5LYHLZJEKVK3FYFL72TBVAFW735FP4YIFUI2A5` | `9856da91a3e0459742462551cbae92f30b70f132b99b9701b28dd1fa43f970f9` |
+  | Project Factory | `CCFEYGUCGV2UCFFEJ3VBTNDCIFQNQPRTCT2LPNQLNUYLOMHGKVH6CBYH` | `b2c48b00cbabeb398f949cde05638b4fdbbd24efd60915294898a41f8f7c783a` |
+  | Project Escrow (deployed per project by the Factory) | — | `59863a42aa7c2ac0d25284346d74031a11ed20f0de5fa191c5509162e6e96d92` |
+
+  Allowed tokens: VUSD, our revocable test asset (`CBIRL5M56XNNJC5735LGE7PFRF7A4XSOO4AR3HURARYAY3AEHSLT3CC2`), and Circle's testnet USDC (`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`). The smoke test (scenario 1 with real accounts) passed on testnet.
+- **Fees** (`docs/fees.md`): ordinary calls cost from under 0.001 to about 0.5 XLM on testnet. The large charges are rent on contract code entries: the first call that extends a contract's code to 120 days pays tens of XLM, so a weekly keeper extends code and instance entries ahead of time (about 67 XLM a month for the shared contracts). The SDK's local fee estimate is about 9 times the testnet figure because it uses the test environment's fee settings.
+- **Before mainnet:** the timelock for upgrades (with the registry's `add_factory`), constructors instead of `init` for the shared contracts, a governance multisig, a relayer fee cap with keeper-first retries, a re-estimate of fees and the keeper budget against mainnet's network settings, and an external audit.
+
 ### Added
 
 - Cargo workspace pinned to `soroban-sdk = "=30.0.0"` with the standard Soroban release profile.
@@ -37,3 +55,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - CI: the test and build jobs are merged, so the Wasm is built before tests and `just test` runs `just build` first; the cost step is renamed "Cost checks".
 - Specification bumped to v0.2. See "Changes since v0.1" in `docs/spec.md`.
 - Specification bumped to v0.3. See "Changes since v0.2" in `docs/spec.md` (items 50 onward).
+
+[Unreleased]: https://github.com/Vikaproof/vikaproof-protocol/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Vikaproof/vikaproof-protocol/releases/tag/v0.1.0
